@@ -581,8 +581,11 @@
     sakai: { title: '堺市「『やさしい日本語』とは」', url: 'https://www.city.sakai.lg.jp/shisei/kokusai/kyosei/shien_kouryu/yasashii-nihongo.html' },
     jmaEew: { title: '気象庁・内閣府・観光庁「緊急地震速報の多言語辞書」（平成27年6月）', url: 'https://www.jma.go.jp/jma/press/1503/30a/eew20150603_dictionary.pdf' }
   };
-  // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）この語のすぐ後ろに続いたら当てない文字]
-  // 6つ目は、後ろに字が続いて別の物の名前になる語のため（「火災警報器」は機械の名前で、気象の警報ではない, #207）
+  // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）旗]
+  // 旗は次の3つ（要るものだけ書く）:
+  //   notBefore: この語のすぐ後ろに続いたら当てない文字（「火災警報器」は機械の名前で、気象の警報ではない, #207）
+  //   keep: 語は残して説明を足す行。理由の文を「言い換える」でなく「残して説明を足す」にする（#209）
+  //   phrase: 語でなく言い回しの行。理由の文を「硬い言い回し」にする（#209）
   var VOCAB_ROWS = [
     // 役所・手続き
     ['提出', 'kango', '出す（例: 窓口に提出してください → こちらに出してください）', 'yachiyo', 'p.2'],
@@ -622,7 +625,7 @@
     ['問診票', 'kango', '体の悪いところをきく紙', 'osaka', 'p.3'],
     ['受診', 'kango', '病院に行く（例: 医療機関を受診してください → 病院に行ってください）', 'kawasaki', 'p.14'],
     ['健康診断', 'kango', '体が元気かしらべる', 'osaka', 'p.3'],
-    ['アレルギー', 'katakana', '体の具合が悪くなること', 'fukuoka', 'p.23'],
+    ['アレルギー', 'katakana', '語は残して、何のアレルギーかを書き、説明を足す（例: 卵のアレルギー（体の具合が悪くなること）。「アレルギー」だけを言い換えると、何を食べると具合が悪くなるのかが消えます）', 'fukuoka', 'p.23', { keep: true }],
     // 学校
     ['保護者', 'kango', 'こどもの家族、お父さん、お母さんなど', 'osaka', 'p.9'],
     ['欠席', 'kango', '学校を休む', 'osaka', 'p.10'],
@@ -634,17 +637,17 @@
     // 防災
     ['避難', 'kango', 'にげる', 'osaka', 'p.1'],
     ['避難所', 'kango', 'にげるところ（家のかわりに住むところ）', 'osaka', 'p.1'],
-    ['余震', 'kango', '語は残して説明を足す（例: 余震（あとからくる地震））', 'guide', 'p.10'],
+    ['余震', 'kango', '語は残して説明を足す（例: 余震（あとからくる地震））', 'guide', 'p.10', { keep: true }],
     ['断水', 'kango', '水がでない', 'osaka', 'p.1'],
     ['停電', 'kango', '電気がつかない', 'osaka', 'p.1'],
     ['土砂崩れ', 'kango', '山がこわれる（土や石が落ちてくる）', 'osaka', 'p.2'],
-    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', '器'],
+    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', { notBefore: '器' }],
     ['注意報', 'kango', '注意のお知らせ', 'osaka', 'p.2'],
     ['行方不明', 'kango', 'どこにいるかわからない', 'osaka', 'p.1'],
     ['負傷者', 'kango', 'けがをした人', 'osaka', 'p.1'],
     ['緊急', 'kango', 'すぐに', 'osaka', 'p.1'],
-    ['緊急地震速報', 'kango', '語は残して説明を足す（例: 緊急地震速報＜地震のお知らせ＞。声で伝えるときは「地震が来ます」）', 'jmaEew', 'p.25'],
-    ['身の安全を確保', 'kango', '自分の体を守る（例: 身の安全を確保してください → 自分の体を守ってください）', 'fukuoka', 'p.27'],
+    ['緊急地震速報', 'kango', '語は残して説明を足す（例: 緊急地震速報＜地震のお知らせ＞。声で伝えるときは「地震が来ます」）', 'jmaEew', 'p.25', { keep: true }],
+    ['身の安全を確保', 'kango', '自分の体を守る（例: 身の安全を確保してください → 自分の体を守ってください）', 'fukuoka', 'p.27', { phrase: true }],
     ['高台', 'kango', '高いところ', 'osaka', 'p.2'],
     ['津波', 'kango', '地震のあとに海の水がたくさんくる', 'osaka', 'p.2'],
     ['土砂災害', 'kango', '山から石や砂が落ちてくる', 'fukuoka', 'p.26'],
@@ -658,7 +661,7 @@
     ['ハザードマップ', 'katakana', '災害が起きたときに、危ない場所や逃げる場所が書いてある地図', 'guideAll', 'p.34'],
     ['パンフレット', 'katakana', '案内や説明を書いている紙', 'fukuoka', 'p.21'],
     ['リサイクル', 'katakana', 'もう一度使う', 'fukuoka', 'p.22'],
-    ['マイナンバーカード', 'katakana', '語は残して説明を足す（例: マイナンバーカード（顔写真付きのカード。マイナンバーが書いてある））', 'yokohama', 'p.47'],
+    ['マイナンバーカード', 'katakana', '語は残して説明を足す（例: マイナンバーカード（顔写真付きのカード。マイナンバーが書いてある））', 'yokohama', 'p.47', { keep: true }],
     // 略語
     ['PTA|ＰＴＡ', 'ryakugo', '保護者（こどもの家族、お父さん、お母さんなど）と先生の会', 'osaka', 'p.10'],
     ['スマホ', 'ryakugo', 'スマートフォン', 'mie', 'p.11'],
@@ -670,9 +673,22 @@
     katakana: { item: 'カタカナ語', reason: 'はカタカナ語です。外国の人にも意味が通じるとは限りません（英語と意味や発音が違うことがあります）。' },
     ryakugo: { item: '略語', reason: 'は略語です。元の語や説明が無いと、意味が分かりにくいです。' }
   };
+  // 旗のある行は、理由の文を区分の文から差し替える（例と食い違わないように, #209）
+  var KEEP_REASON = 'この語はそのまま使い、かっこ（＜＞）で説明を足すとよい語です。言い換えると、大事な中身が消えることがあります。';
+  var VOCAB_REASON = {
+    kango: { keep: 'は漢字の多い硬い語です。ただ、' + KEEP_REASON,
+      phrase: 'は漢字の多い硬い言い回しです。ガイドラインでは、難しい言葉を分かりやすい言葉に言い換えるよう勧めています。' },
+    katakana: { keep: 'はカタカナ語です。ただ、' + KEEP_REASON }
+  };
+  function vocabReason(v) {
+    var r = VOCAB_REASON[v.kind] || {};
+    return (v.keep && r.keep) || (v.phrase && r.phrase) || VOCAB_KIND[v.kind].reason;
+  }
   var VOCAB = VOCAB_ROWS.map(function (r) {
     var src = VS[r[3]];
-    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: r[5] || '',
+    var o = r[5] || {};
+    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: o.notBefore || '',
+      keep: !!o.keep, phrase: !!o.phrase,
       source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
   });
   // 長い語から先に当てる（「避難所」を「避難」より先に）
@@ -722,8 +738,8 @@
         out.push({
           category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
           match: f.w, index: i, length: f.w.length,
-          reason: head + '「' + f.w + '」' + kind.reason,
-          example: '言い換えの例: ' + f.v.example + '。',
+          reason: head + '「' + f.w + '」' + vocabReason(f.v),
+          example: (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + f.v.example + '。',
           note: NOTE, source: f.v.source
         });
       }
