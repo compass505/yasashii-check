@@ -583,7 +583,7 @@
   };
   // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）旗]
   // 旗は次の3つ（要るものだけ書く）:
-  //   notBefore: この語のすぐ後ろに続いたら当てない文字（「火災警報器」は機械の名前で、気象の警報ではない, #207）
+  //   notBefore: この語のすぐ後ろに続いたら当てない字・語（| で区切る。「火災警報器」「警報音」は機械・音の名前で、気象の警報ではない, #207 #214）
   //   keep: 語は残して説明を足す行。理由の文を「言い換える」でなく「残して説明を足す」にする（#209）
   //   phrase: 語でなく言い回しの行。理由の文を「硬い言い回し」にする（#209）
   var VOCAB_ROWS = [
@@ -641,7 +641,7 @@
     ['断水', 'kango', '水がでない', 'osaka', 'p.1'],
     ['停電', 'kango', '電気がつかない', 'osaka', 'p.1'],
     ['土砂崩れ', 'kango', '山がこわれる（土や石が落ちてくる）', 'osaka', 'p.2'],
-    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', { notBefore: '器' }],
+    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', { notBefore: '器|機|音|灯|ベル|ランプ|ブザー' }],
     ['注意報', 'kango', '注意のお知らせ', 'osaka', 'p.2'],
     ['行方不明', 'kango', 'どこにいるかわからない', 'osaka', 'p.1'],
     ['負傷者', 'kango', 'けがをした人', 'osaka', 'p.1'],
@@ -687,7 +687,7 @@
   var VOCAB = VOCAB_ROWS.map(function (r) {
     var src = VS[r[3]];
     var o = r[5] || {};
-    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: o.notBefore || '',
+    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: o.notBefore ? o.notBefore.split('|') : [],
       keep: !!o.keep, phrase: !!o.phrase,
       source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
   });
@@ -720,8 +720,8 @@
         var inside = f.v.kind === 'kango';
         if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
         if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
-        // 後ろに続くと別の物の名前になる字があれば当てない（「警報器」）
-        if (f.v.notBefore && s.charAt(j) && f.v.notBefore.indexOf(s.charAt(j)) >= 0) continue;
+        // 後ろに続くと別の物の名前になる字・語があれば当てない（「警報器」「警報音」「警報ベル」）
+        if (f.v.notBefore.some(function (w) { return s.substr(j, w.length) === w; })) continue;
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
         // 同じ語は1つの文に1件だけ
