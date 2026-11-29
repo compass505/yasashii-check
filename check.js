@@ -626,9 +626,18 @@
   };
   // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）旗]
   // 旗は次の3つ（要るものだけ書く）:
-  //   notBefore: この語のすぐ後ろに続いたら当てない字・語（| で区切る。「火災警報器」「警報音」は機械・音の名前で、気象の警報ではない, #207 #214）
+  //   evidence: 証拠があるときだけ当てる行。{ before: [...], after: [...] } を渡す。
+  //     before: 語の前に続く漢字の語がこれで終わる（「大雨警報」の「大雨」）／after: 語のすぐ後ろがこれで始まる（「警報が出」）
   //   keep: 語は残して説明を足す行。理由の文を「言い換える」でなく「残して説明を足す」にする（#209）
   //   phrase: 語でなく言い回しの行。理由の文を「硬い言い回し」にする（#209）
+  // 「警報」は、気象・災害の警報だという証拠があるときだけ当てる（#207 #214 #222）。
+  // 「違う証拠」（器・音・ベル…）を並べる作りでは、一覧に無い語（警報装置・警報システム）や
+  // 後ろに何も付かない機械の警報（ガス警報器の警報が鳴ったら）でまた出てしまうため、判断を逆にした
+  var KEIHOU_EVIDENCE = {
+    before: ['大雨', '洪水', '暴風', '暴風雪', '大雪', '波浪', '高潮', '津波', '気象', '特別', '噴火'],
+    after: ['が出', 'は出', 'も出', 'が発表', 'が発令', 'が解除', 'は解除', 'を発表', 'を発令', 'を解除',
+      'の発表', 'の発令', 'の解除', '発表', '発令', '解除']
+  };
   var VOCAB_ROWS = [
     // 役所・手続き
     ['提出', 'kango', '出す（例: 窓口に提出してください → こちらに出してください）', 'yachiyo', 'p.2'],
@@ -684,7 +693,7 @@
     ['断水', 'kango', '水がでない', 'osaka', 'p.1'],
     ['停電', 'kango', '電気がつかない', 'osaka', 'p.1'],
     ['土砂崩れ', 'kango', '山がこわれる（土や石が落ちてくる）', 'osaka', 'p.2'],
-    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', { notBefore: '器|機|音|灯|ベル|ランプ|ブザー' }],
+    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', { evidence: KEIHOU_EVIDENCE }],
     ['注意報', 'kango', '注意のお知らせ', 'osaka', 'p.2'],
     ['行方不明', 'kango', 'どこにいるかわからない', 'osaka', 'p.1'],
     ['負傷者', 'kango', 'けがをした人', 'osaka', 'p.1'],
@@ -730,7 +739,7 @@
   var VOCAB = VOCAB_ROWS.map(function (r) {
     var src = VS[r[3]];
     var o = r[5] || {};
-    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: o.notBefore ? o.notBefore.split('|') : [],
+    return { words: r[0].split('|'), kind: r[1], example: r[2], evidence: o.evidence || null,
       keep: !!o.keep, phrase: !!o.phrase,
       source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
   });
@@ -748,6 +757,13 @@
     if (/[A-Za-zＡ-Ｚａ-ｚ]/.test(c)) return 'A';
     return '';
   }
+  function hasEvidence(s, i, j, ev) {
+    var a = i;
+    while (a > 0 && charKind(s.charAt(a - 1)) === 'k') a--;
+    var pre = s.slice(a, i);
+    return ev.before.some(function (w) { return pre.slice(-w.length) === w; }) ||
+      ev.after.some(function (w) { return s.substr(j, w.length) === w; });
+  }
   function findVocab(s) {
     var out = [];
     var used = [];
@@ -763,8 +779,8 @@
         var inside = f.v.kind === 'kango';
         if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
         if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
-        // 後ろに続くと別の物の名前になる字・語があれば当てない（「警報器」「警報音」「警報ベル」）
-        if (f.v.notBefore.some(function (w) { return s.substr(j, w.length) === w; })) continue;
+        // 証拠があるときだけ当てる行（「大雨警報」「警報が出ています」は当て、「警報装置」「警報が鳴ったら」は当てない）
+        if (f.v.evidence && !hasEvidence(s, i, j, f.v.evidence)) continue;
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
         // 同じ語は1つの文に1件だけ
