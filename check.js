@@ -105,6 +105,12 @@
     ['返事', '返事して']
   ];
 
+  // お知らせで文の前によく付く、飛ばしてよいもの（#212）。印・番号は1つ、つなぎの言葉は読点まで。
+  // 足すときはここだけを直す
+  var SKIP_MARKS = '[・※＊*●○〇■◆\\-－]|[①-⑩]|[0-9０-９]{1,2}[.．)）]|[（(][0-9０-９]{1,2}[)）]';
+  var SKIP_WORDS = 'なお|また|ただし|おって|さらに';
+  var ONEGAI_SKIP_HEAD = new RegExp('^[\\s　]*(?:(?:' + SKIP_MARKS + ')[\\s　]*)?(?:(?:' + SKIP_WORDS + ')[、，,][\\s　]*)?');
+
   // 「いたします」「申し上げます」の直し方の例を、当たった所の前の言葉に合わせて作る（#184）
   // 「検温をお願いいたします」なら「検温してください」。前の「ご」「お」は落とす
   function onegaiExample(m, s, fallbackWord) {
@@ -128,8 +134,10 @@
       return head + '（例: ' + w[0] + m[0] + ' → ' + w[2] + 'してください）。';
     }
     // 「お支払いは、4月20日までにお願いいたします」のように、文の頭が表の語＋は／については（#204）
+    // 文の頭かどうかは、前に付く印・つなぎの言葉（ONEGAI_SKIP_HEAD）を飛ばしてから見る（#212）
+    var bodyBefore = before.replace(ONEGAI_SKIP_HEAD, '');
     for (var j = 0; j < ONEGAI_RENYOU.length; j++) {
-      var h = before.match(new RegExp('^[\\s　]*(お?' + ONEGAI_RENYOU[j][0] + '(?:については|は))[、，,]?[\\s　]*(.*)お願い$'));
+      var h = bodyBefore.match(new RegExp('^[\\s　]*(お?' + ONEGAI_RENYOU[j][0] + '(?:については|は))[、，,]?[\\s　]*(.*)お願い$'));
       if (h) {
         var mid = h[2].length <= 15 ? h[2] : '〜';
         return head + '（例: ' + h[1] + '、' + mid + 'お願い' + m[0] + ' → ' + mid + ONEGAI_RENYOU[j][1] + 'ください）。';
