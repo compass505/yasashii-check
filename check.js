@@ -1,0 +1,763 @@
+// やさしい日本語の点検: 判定の部分（DOM を使わない。ブラウザでも Node でも読める）
+(function (root) {
+  'use strict';
+
+  var SOURCE_GUIDE = {
+    title: '出入国在留管理庁・文化庁「在留支援のためのやさしい日本語ガイドライン」',
+    url: 'https://www.moj.go.jp/isa/content/930006072.pdf'
+  };
+  var NOTE = '言い換えは例です。条件・数字・日付が消えていないか確かめてください。';
+  var WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+
+  // 全角数字を半角に（文字数は変わらないので位置はそのまま使える）
+  function normalizeDigits(s) {
+    return s.replace(/[０-９]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xFEE0);
+    });
+  }
+
+  // ---- 文に区切る ----
+  function splitSentences(text) {
+    var out = [];
+    var re = /[^。！？!?\n]*(?:[。！？!?]+|\n|$)/g;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      if (m[0] === '') { re.lastIndex++; if (re.lastIndex > text.length) break; continue; }
+      var raw = m[0].replace(/\n$/, '');
+      if (raw.trim() !== '') out.push({ text: raw, start: m.index });
+    }
+    return out;
+  }
+
+  // ---- 日付の計算 ----
+  // 実在する日なら {y,m,d,dow}、無い日なら null
+  function makeDate(y, m, d) {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    var t = new Date(Date.UTC(y, m - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
+    return { y: y, m: m, d: d, dow: t.getUTCDay() };
+  }
+
+  function ymdNum(y, m, d) { return y * 10000 + m * 100 + d; }
+
+  var ERAS = {
+    '令和': { base: 2018, from: 20190501, to: null },
+    '平成': { base: 1988, from: 19890108, to: 20190430 }
+  };
+
+  // 和暦→西暦。m・d は省略可。
+  // 戻り値: { ok:true, y, m, d, dow } / { ok:false, reason:'range'|'invalid' }
+  function warekiToSeireki(era, ey, m, d) {
+    var e = ERAS[era];
+    if (!e || !(ey >= 1)) return { ok: false, reason: 'range' };
+    var y = e.base + ey;
+    var lo, hi;
+    if (m == null) { lo = ymdNum(y, 1, 1); hi = ymdNum(y, 12, 31); }
+    else if (d == null) {
+      if (m < 1 || m > 12) return { ok: false, reason: 'invalid' };
+      lo = ymdNum(y, m, 1); hi = ymdNum(y, m, 31);
+    } else {
+      var dt = makeDate(y, m, d);
+      if (!dt) return { ok: false, reason: 'invalid' };
+      lo = hi = ymdNum(y, m, d);
+    }
+    // 元号の期間と1日も重ならなければ範囲外
+    if (hi < e.from || (e.to !== null && lo > e.to)) return { ok: false, reason: 'range' };
+    // 日まであるなら、その日が期間内であること
+    if (d != null && (lo < e.from || (e.to !== null && lo > e.to))) return { ok: false, reason: 'range' };
+    var r = { ok: true, y: y, m: m == null ? null : m, d: d == null ? null : d, dow: null };
+    if (d != null) r.dow = makeDate(y, m, d).dow;
+    return r;
+  }
+
+  function fmtSeireki(y, m, d, dow) {
+    var s = y + '年';
+    if (m != null) s += m + '月';
+    if (d != null) s += d + '日';
+    if (dow != null) s += '（' + WEEK[dow] + '）';
+    return s;
+  }
+
+  // 日付の直後にある曜日。（金）（金曜日）金曜日 など。括弧も「曜」も無い1字は取らない
+  var WEEKDAY_AFTER = /^\s*(?:[（(]\s*([日月火水木金土])(?:曜日?)?\s*[）)]|([日月火水木金土])曜日?)/;
+
+  // ---- 規則 ----
+  // 「ご」「お」に続く語の幹。漢字（＋送りがな）のくり返し
+  // 送りがなに助詞（を・が・は 等）や次の「お」「ご」は入れない（「お金をお支払い」を1語にしない）
+  var KANA = '(?:(?![をがはのにでともへおご])[ぁ-ゖ])';
+  var STEM = '[一-龯々]+(?:' + KANA + '{1,2}[一-龯々]+)*' + KANA + '{0,2}';
+
+  // ふつうの語に付く「ご」「お」を外す: ご は漢字2字以上（ご覧は例外）、お は送りがながあるか漢字2字以上
+  function honorificStemOk(prefix, stem) {
+    var kanji = (stem.match(/[一-龯々]/g) || []).length;
+    var hasKana = /[ぁ-ゖ]/.test(stem);
+    if (prefix === 'ご') return kanji >= 2 || /^覧/.test(stem);
+    return kanji >= 2 || hasKana;
+  }
+
+  // 「お＋動詞の連用形」と、その「〜てください」の形（#192）。表に無い「お〜」は今までの例のまま
+  var ONEGAI_RENYOU = [
+    ['支払い', '支払って'], ['支払', '支払って'],
+    ['申し込み', '申し込んで'], ['申込み', '申し込んで'], ['申込', '申し込んで'],
+    ['手続き', '手続きして'],
+    ['振り込み', '振り込んで'], ['振込み', '振り込んで'], ['振込', '振り込んで'],
+    ['問い合わせ', '問い合わせて'], ['問合せ', '問い合わせて'],
+    ['返事', '返事して']
+  ];
+
+  // 「いたします」「申し上げます」の直し方の例を、当たった所の前の言葉に合わせて作る（#184）
+  // 「検温をお願いいたします」なら「検温してください」。前の「ご」「お」は落とす
+  function onegaiExample(m, s, fallbackWord) {
+    var head = '「〜します」にする。お願いの文なら、何をしてほしいかを書く';
+    var before = s.slice(0, m.index);
+    if (/よろしくお願い$/.test(before)) {
+      return '「〜します」にする（例: よろしくお願い' + m[0] + ' → よろしくお願いします）。';
+    }
+    // 「お支払いをお願いいたします」なら「支払ってください」（#192）。送りがなのある「お〜」は決まった表で見る。「お支払をお願い」も「支払してください」にしないよう、漢語より先に見る
+    // 「お」の無い「振込をお願い」「支払いをお願い」も同じ表で見る（#205）。つなぎは「を」「のほど」「無し」（#204）
+    for (var i = 0; i < ONEGAI_RENYOU.length; i++) {
+      var r = ONEGAI_RENYOU[i];
+      var rm = before.match(new RegExp('(お?)' + r[0] + '(を|のほど|)お願い$'));
+      if (rm) {
+        return head + '（例: ' + rm[0] + m[0] + ' → ' + r[1] + 'ください）。';
+      }
+    }
+    // 漢語は「〜を」「〜のほど」。「を」の無い形は「ご協力お願い」のように「ご」「お」が付くときだけ（「本日お願い」を拾わない）
+    var w = before.match(/([ごお]?)([一-龯々]{2,})(を|のほど)お願い$/) || before.match(/([ごお])([一-龯々]{2,})()お願い$/);
+    if (w) {
+      return head + '（例: ' + w[0] + m[0] + ' → ' + w[2] + 'してください）。';
+    }
+    // 「お支払いは、4月20日までにお願いいたします」のように、文の頭が表の語＋は／については（#204）
+    for (var j = 0; j < ONEGAI_RENYOU.length; j++) {
+      var h = before.match(new RegExp('^[\\s　]*(お?' + ONEGAI_RENYOU[j][0] + '(?:については|は))[、，,]?[\\s　]*(.*)お願い$'));
+      if (h) {
+        var mid = h[2].length <= 15 ? h[2] : '〜';
+        return head + '（例: ' + h[1] + '、' + mid + 'お願い' + m[0] + ' → ' + mid + ONEGAI_RENYOU[j][1] + 'ください）。';
+      }
+    }
+    // 「皆様にお願いいたします」「お早めにお願いいたします」のように、何をしてほしいかが前に無いお願い（#192）
+    if (/お願い$/.test(before) && !/をお願い$/.test(before)) {
+      return head + '（例: 〇〇してください）。';
+    }
+    return head + '（例: ' + fallbackWord + m[0] + ' → ' + fallbackWord + 'します）。';
+  }
+
+  var KEIGO_RULES = [
+    {
+      id: 'itashimasu',
+      item: '謙譲語（〜いたします）',
+      re: /(?:いた|致)し(?:ます|ました|まして|ません)/g,
+      reason: '「いたします」は謙譲語です。ガイドラインでは尊敬語・謙譲語を使わず、「〜します」で書くよう勧めています。',
+      example: function (m, s) { return onegaiExample(m, s, 'お知らせ'); },
+      source: '尊敬語・謙譲語を使わない／文末は「です」「ます」'
+    },
+    {
+      id: 'go-kudasai',
+      item: '尊敬語（ご〜ください／お〜ください）',
+      re: new RegExp('([ごお])(' + STEM + ')(?<![てでをがはにの])ください', 'g'),
+      filter: function (m) { return honorificStemOk(m[1], m[2]); },
+      reason: '「ご〜ください」「お〜ください」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
+      example: '「〜てください」にする（例: ご確認ください → 見てください／お申し込みください → 申し込んでください）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'go-itadaku',
+      item: '謙譲語（ご〜いただく／お〜いただく）',
+      re: new RegExp('([ごお])(' + STEM + ')(?<![てでがはにの])を?(?:いただ|頂)', 'g'),
+      filter: function (m) { return honorificStemOk(m[1], m[2]); },
+      reason: '「ご〜いただく」「お〜いただく」は謙譲語の形です。誰が何をするのかが分かりにくくなります。',
+      example: '「〜てください」「〜します」にする（例: お申し込みいただく → 申し込んでください）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'saseteitadaku',
+      item: '謙譲語（〜させていただく）',
+      re: /させて(?:いただ|頂)/g,
+      reason: '「〜させていただく」は謙譲語の形です。',
+      example: '「〜します」にする（例: 休ませていただきます → 休みます）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'natteorimasu',
+      item: '硬い文末（〜となっております／〜となります）',
+      re: /となって(?:おり|い)(?:ます|まして)|となっており[、，,]|となります/g,
+      reason: '「〜となっております」「〜となります」は丁寧すぎる、まわりくどい形です。',
+      example: '「〜です」にする（例: 収集日は月曜日となっております → 収集日は月曜日です）。',
+      source: '文末は「です」「ます」'
+    },
+    {
+      id: 'dearu',
+      item: '硬い文末（〜である）',
+      re: /である(?=[。！？!?」』）)\s]*$)/g,
+      reason: '文末の「〜である」は書き言葉の硬い形です。',
+      example: '「〜です」にする（例: 必要である → 必要です）。',
+      source: '文末は「です」「ます」'
+    },
+    // ---- 締めの敬語（お便り・お知らせの最後の1文によく出る形）----
+    // 上の形と同じ範囲に重なるときは、上の形だけを出す（findKeigo の重なりの確かめ）
+    {
+      id: 'mooshiageru',
+      item: '謙譲語（〜申し上げます）',
+      re: /申し上げ(?:ます|ました|まして|ません|る)?/g,
+      reason: '「申し上げます」は謙譲語です。「いたします」よりさらに硬く、ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
+      example: function (m, s) { return onegaiExample(m, s, 'お知らせ'); },
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'tamawaru',
+      item: '謙譲語（賜る）',
+      re: /(?:賜|たまわ)(?:りますよう|ります|りました|り|る)/g,
+      reason: '「賜る」は硬い謙譲語です。誰が何をするのかが分かりにくくなります。',
+      example: '「〜してください」にする（例: ご協力を賜りますようお願い申し上げます → 協力してください）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'niokaremashite',
+      item: '尊敬語（〜におかれましては）',
+      re: /におかれまして(?:は)?/g,
+      reason: '「〜におかれましては」は硬い尊敬語の言い方です。',
+      example: '「〜は」にする（例: 保護者の皆様におかれましては → 保護者の皆さんは）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'gozaimasu',
+      item: '丁寧すぎる形（ございます）',
+      // あいさつの決まった形（ありがとうございます・おはようございます・おめでとうございます）には出さない。言い換えようがないため
+      re: /(?<!(?:ありがとう|有難う|有り難う|おはよう|おめでとう))ござい(?:ましたら|ました|まして|ません|ます)/g,
+      reason: '「ございます」は丁寧すぎる形です。「あります」「です」のほうが分かりやすいです。',
+      example: '「あります」「ありましたら（あれば）」「ありません」、または「です」にする（例: ご不明な点がございましたら → 分からないことがあれば）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'masuyou',
+      item: '尊敬語・謙譲語（〜くださいますよう／〜いただきますよう）',
+      re: /(?:ください|下さい|いただき|頂き)ます(?:よう|様)/g,
+      reason: '「〜くださいますよう」「〜いただきますよう」は、お願いを遠回しにする硬い形です。',
+      example: '「〜してください」にする（例: 提出してくださいますようお願いします → 提出してください）。',
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'teorimasu',
+      item: '謙譲語（〜ております）',
+      re: /[てで]おり(?:ます|ました|まして|ません|(?=[、，,]))/g,
+      reason: '「〜ております」は謙譲語の形です。',
+      example: '「〜ています」にする（例: 受け付けております → 受け付けています）。',
+      source: '尊敬語・謙譲語を使わない'
+    }
+  ];
+
+  function findKeigo(s) {
+    var out = [];
+    var used = [];
+    KEIGO_RULES.forEach(function (rule) {
+      rule.re.lastIndex = 0;
+      var m;
+      while ((m = rule.re.exec(s)) !== null) {
+        if (rule.filter && !rule.filter(m)) { rule.re.lastIndex = m.index + 1; continue; }
+        // 同じ語の範囲を2つの形で重ねて出さない（表の先の形を残す）
+        if (overlaps(used, m.index, m.index + m[0].length)) continue;
+        used.push([m.index, m.index + m[0].length]);
+        out.push({
+          category: 'keigo', rule: rule.id, item: rule.item,
+          match: m[0], index: m.index, length: m[0].length,
+          reason: rule.reason,
+          example: typeof rule.example === 'function' ? rule.example(m, s) : rule.example,
+          note: NOTE,
+          source: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url, section: rule.source }
+        });
+      }
+    });
+    return out;
+  }
+
+  var DATE_SOURCE = '日付・時間は分かりやすく書く（西暦・曜日・午前／午後）';
+
+  function dateFinding(rule, item, match, index, reason, example) {
+    return {
+      category: 'date', rule: rule, item: item, match: match, index: index, length: match.length,
+      reason: reason, example: example, note: NOTE,
+      source: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url, section: DATE_SOURCE }
+    };
+  }
+
+  function overlaps(ranges, a, b) {
+    return ranges.some(function (r) { return a < r[1] && b > r[0]; });
+  }
+
+  function findDates(orig) {
+    var s = normalizeDigits(orig);
+    var out = [];
+    var used = [];
+    var m;
+
+    // 西暦の年月日: 暦に無い・曜日が無い・曜日が合わない
+    function checkSeirekiDay(text2, index, y, mo2, d2, wk2) {
+      var dt = makeDate(y, mo2, d2);
+      if (!dt) {
+        out.push(dateFinding('invalid-date', '暦に無い日付', text2, index,
+          'この日付は暦にありません（' + y + '年' + mo2 + '月' + d2 + '日）。確かめてください。',
+          '年・月・日を確かめる。'));
+        return;
+      }
+      var given2 = wk2 ? (wk2[1] || wk2[2]) : null;
+      if (!given2) {
+        out.push(dateFinding('no-weekday', '曜日の無い日付', text2, index,
+          '曜日があると、カレンダーで確かめやすくなります。',
+          '曜日を書く（例: ' + fmtSeireki(y, mo2, d2, dt.dow) + '）。'));
+      } else if (WEEK.indexOf(given2) !== dt.dow) {
+        out.push(dateFinding('weekday-mismatch', '曜日が合わない', text2, index,
+          '曜日が合いません。' + y + '年' + mo2 + '月' + d2 + '日は' + WEEK[dt.dow] + '曜日です。',
+          '曜日を直す（例: ' + fmtSeireki(y, mo2, d2, dt.dow) + '）。'));
+      }
+    }
+
+    // 西暦と和暦の併記（2025年（令和7年）1月10日／令和7年（2025年）1月10日）。1つの日付として見る
+    var P = '\\s*[（(]\\s*', Q = '\\s*[）)]\\s*';
+    var MD = '(?:(\\d{1,2})\\s*月(?:\\s*(\\d{1,2})\\s*日)?)?';
+    var ERA = '(令和|平成)\\s*(元|\\d{1,2})\\s*年';
+    var reBoth = [
+      { re: new RegExp('(\\d{4})\\s*年' + P + ERA + Q + MD, 'g'), y: 1, era: 2, ey: 3, mo: 4, d: 5 },
+      { re: new RegExp(ERA + P + '(\\d{4})\\s*年' + Q + MD, 'g'), y: 3, era: 1, ey: 2, mo: 4, d: 5 }
+    ];
+    reBoth.forEach(function (b) {
+      var mm;
+      while ((mm = b.re.exec(s)) !== null) {
+        var full = mm[0].replace(/\s+$/, '');
+        if (overlaps(used, mm.index, mm.index + full.length)) continue;
+        var yy = parseInt(mm[b.y], 10);
+        var eyy = mm[b.ey] === '元' ? 1 : parseInt(mm[b.ey], 10);
+        var moo = mm[b.mo] ? parseInt(mm[b.mo], 10) : null;
+        var dd = mm[b.d] ? parseInt(mm[b.d], 10) : null;
+        var eraName = mm[b.era];
+        var endB = mm.index + full.length;
+        var wkB = dd != null ? WEEKDAY_AFTER.exec(s.slice(endB)) : null;
+        var lenB = full.length + (wkB ? wkB[0].length : 0);
+        var textB = orig.substr(mm.index, lenB);
+        used.push([mm.index, mm.index + lenB]);
+        if (ERAS[eraName].base + eyy !== yy) {
+          out.push(dateFinding('wareki-mismatch', '和暦と西暦が合わない', textB, mm.index,
+            '和暦と西暦が合いません。' + eraName + (eyy === 1 ? '元' : eyy) + '年は' + (ERAS[eraName].base + eyy) + '年、' +
+              yy + '年は' + (yy - ERAS[eraName].base >= 1 ? eraName + (yy - ERAS[eraName].base === 1 ? '元' : yy - ERAS[eraName].base) + '年' : eraName + 'ではありません') + 'です。',
+            '和暦と西暦のどちらが正しいか確かめて、そろえる。'));
+          continue;
+        }
+        var rB = warekiToSeireki(eraName, eyy, moo, dd);
+        if (!rB.ok && rB.reason === 'range') {
+          out.push(dateFinding('wareki-range', '和暦の日付（この元号にない日付）', textB, mm.index,
+            'この元号にない日付です。確かめてください。（令和は2019年5月1日から、平成は1989年1月8日〜2019年4月30日）',
+            '元号と年・月・日を確かめる。'));
+          continue;
+        }
+        if (dd != null) checkSeirekiDay(textB, mm.index, yy, moo, dd, wkB);
+        else if (moo != null && (moo < 1 || moo > 12)) {
+          out.push(dateFinding('invalid-date', '暦に無い日付', textB, mm.index,
+            'この日付は暦にありません（' + moo + '月）。確かめてください。', '年・月・日を確かめる。'));
+        }
+      }
+    });
+
+    // 和暦
+    var reW = /(令和|平成)\s*(元|\d{1,2})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?)?/g;
+    while ((m = reW.exec(s)) !== null) {
+      if (overlaps(used, m.index, m.index + m[0].length)) continue;
+      var era = m[1];
+      var ey = m[2] === '元' ? 1 : parseInt(m[2], 10);
+      var mo = m[3] ? parseInt(m[3], 10) : null;
+      var da = m[4] ? parseInt(m[4], 10) : null;
+      var end = m.index + m[0].length;
+      var wk = da != null ? WEEKDAY_AFTER.exec(s.slice(end)) : null;
+      var matchLen = m[0].length + (wk ? wk[0].length : 0);
+      var text = orig.substr(m.index, matchLen);
+      used.push([m.index, m.index + matchLen]);
+      var r = warekiToSeireki(era, ey, mo, da);
+      if (!r.ok) {
+        out.push(dateFinding('wareki-range', '和暦の日付（この元号にない日付）', text, m.index,
+          r.reason === 'invalid'
+            ? 'この日付は暦にありません。確かめてください。'
+            : 'この元号にない日付です。確かめてください。（令和は2019年5月1日から、平成は1989年1月8日〜2019年4月30日）',
+          '元号と年・月・日を確かめ、西暦も書く。'));
+        continue;
+      }
+      var sei = fmtSeireki(r.y, r.m, r.d, r.dow);
+      var given = wk ? (wk[1] || wk[2]) : null;
+      if (given && r.dow != null && WEEK.indexOf(given) !== r.dow) {
+        out.push(dateFinding('weekday-mismatch', '曜日が合わない', text, m.index,
+          '曜日が合いません。' + m[0] + '（' + fmtSeireki(r.y, r.m, r.d) + '）は' + WEEK[r.dow] + '曜日です。',
+          '曜日を直し、西暦も書く（例: ' + sei + '）。'));
+        continue;
+      }
+      out.push(dateFinding('wareki', '和暦だけの日付', text, m.index,
+        '和暦だけでは、外国の人には何年か分かりにくいです。西暦も書くよう勧めます。',
+        '西暦' + (r.d != null && !given ? 'と曜日' : '') + 'を書く（例: ' + sei + '）。'));
+    }
+
+    // 西暦の日付
+    var reS = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/g;
+    while ((m = reS.exec(s)) !== null) {
+      if (overlaps(used, m.index, m.index + m[0].length)) continue;
+      var y = parseInt(m[1], 10), mo2 = parseInt(m[2], 10), d2 = parseInt(m[3], 10);
+      var end2 = m.index + m[0].length;
+      var wk2 = WEEKDAY_AFTER.exec(s.slice(end2));
+      var len2 = m[0].length + (wk2 ? wk2[0].length : 0);
+      var text2 = orig.substr(m.index, len2);
+      used.push([m.index, m.index + len2]);
+      checkSeirekiDay(text2, m.index, y, mo2, d2, wk2);
+    }
+
+    // 年の無い日付（曜日は足さない）
+    var reMD = /(\d{1,2})\s*月\s*(\d{1,2})\s*日/g;
+    while ((m = reMD.exec(s)) !== null) {
+      if (overlaps(used, m.index, m.index + m[0].length)) continue;
+      if (m.index > 0 && /[\d年]/.test(s.charAt(m.index - 1))) continue;
+      used.push([m.index, m.index + m[0].length]);
+      out.push(dateFinding('no-year', '年の無い日付', orig.substr(m.index, m[0].length), m.index,
+        '年も書くと確かです。',
+        '年も書く。'));
+    }
+
+    // 午前・午後の無い時刻（1〜12時だけ。0時・24時間の表記と「〜時間」は見ない）
+    // すぐ前に午前・午後や朝・夜を表す語があれば出さない（「朝8時」「朝の8時」）
+    var TIME_OF_DAY = '(?:午前|午後|早朝|明け方|夕方|夜中|深夜|朝|昼|夜)';
+    var reTOD = new RegExp(TIME_OF_DAY + '\\s*(?:の\\s*)?$');
+    var reTODRange = new RegExp(TIME_OF_DAY + '\\s*(?:の\\s*)?\\d{1,2}\\s*時(?:\\s*\\d{1,2}\\s*分|半)?\\s*(?:から|〜|～|~|ー|－|-)\\s*$');
+    // 「9時〜17時」「8時30分から17時15分まで」: 後ろが13〜24時なら、前の時刻も昼の側と分かる
+    var reRangeTo24 = /^(?:\s*\d{1,2}\s*分|半)?\s*(?:から|〜|～|~|ー|－|-)\s*(\d{1,2})\s*時/;
+    var reT = /(\d{1,2})\s*時(?!間)/g;
+    while ((m = reT.exec(s)) !== null) {
+      if (m.index > 0 && /\d/.test(s.charAt(m.index - 1))) continue;
+      var h = parseInt(m[1], 10);
+      if (h < 1 || h > 12) continue;
+      var before = s.slice(0, m.index);
+      if (reTOD.test(before)) continue;
+      // 「午後3時から5時まで」「朝8時から10時まで」の後ろの方
+      if (reTODRange.test(before)) continue;
+      var rt = reRangeTo24.exec(s.slice(m.index + m[0].length));
+      if (rt && +rt[1] >= 13 && +rt[1] <= 24) continue;
+      var matched = orig.substr(m.index, m[0].length);
+      if (h === 12) {
+        out.push(dateFinding('no-ampm', '午前・午後の無い時刻', matched, m.index,
+          '「12時」だけでは、昼か夜か分かりません。',
+          '「昼の12時（正午）」「夜の12時（24時）」のように書く。'));
+      } else {
+        out.push(dateFinding('no-ampm', '午前・午後の無い時刻', matched, m.index,
+          '「' + h + '時」だけでは、朝か夜か分かりません。',
+          '「午前' + h + '時」「午後' + h + '時」のように書く。「朝' + h + '時」「夜' + h + '時」でもよい。'));
+      }
+    }
+    return out;
+  }
+
+  // ---- 長すぎる文 ----
+  var LONG_LIMIT = 50;
+  // 分けられそうな所: 読点の付いた接続の形（読点だけの所は見ない）
+  // 「で、」は「読んで、」のような「ん」の後だけ（「市役所で、」の助詞は見ない）
+  var SPLIT_RE = /(?:ので|けれども|けれど|ため|から|のに|が|て|んで|し)[、，,]/g;
+  var SPLIT_MAX = 3;
+
+  function findLong(s) {
+    var lead = s.length - s.replace(/^\s+/, '').length;
+    var body = s.trim();
+    // 字数は文の中の空白（半角・全角）を除いて数える（分かち書きの文を損させない）
+    var n = Array.from(body.replace(/\s/g, '')).length;
+    if (n <= LONG_LIMIT) return [];
+    var marks = [];
+    var m;
+    SPLIT_RE.lastIndex = 0;
+    while ((m = SPLIT_RE.exec(body)) !== null && marks.length < SPLIT_MAX) {
+      marks.push({ index: lead + m.index, length: m[0].length, match: m[0] });
+    }
+    var ex = '1つの文に1つのことを書く。';
+    if (marks.length) {
+      ex += marks.map(function (k) { return '「' + k.match + '」'; }).join('') +
+        'の後で分けられるかもしれません（文の中の印の所）。';
+    }
+    return [{
+      category: 'long', rule: 'long-sentence', item: '長すぎる文',
+      match: n + '字', index: lead, length: body.length, noMark: true, marks: marks,
+      reason: 'この文は' + n + '字です。' + LONG_LIMIT + '字を超える文は、読む人が途中で分からなくなりやすいです。',
+      example: ex, note: '分けるときは、主語や条件が消えていないか確かめてください。',
+      source: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url, section: '1文を短くする' }
+    }];
+  }
+
+  // ---- 否定を重ねた言い方 ----
+  var NEG_NOTE = '言い換えは例です。意味が変わりうるので、条件が消えていないか確かめてください。';
+  var NEG_SOURCE = '否定を重ねない（二重否定を使わない）／してほしいことを書く';
+  var NEG_STOP = /[をはがにへもの、，,。]/;
+
+  // 当たった形の前の語（動詞・形容詞の幹）まで印を広げる。「収集できない」「出さない」
+  function extendBack(s, i) {
+    for (var step = 0; step < 3; step++) {
+      var j = i, k = 0;
+      while (j > 0 && k < 4 && /[ぁ-ゖ]/.test(s.charAt(j - 1)) && !NEG_STOP.test(s.charAt(j - 1))) { j--; k++; }
+      var j2 = j;
+      while (j2 > 0 && /[一-龯々ァ-ヺー]/.test(s.charAt(j2 - 1))) j2--;
+      if (j2 === j) { return step === 0 ? j : i; }
+      i = j2;
+    }
+    return i;
+  }
+
+  // 「ない」で終わる形容詞の、「ない」の前の部分（#188）
+  var ADJ_NAI = ['危', 'あぶ', '少', 'すく', 'きた', 'もったい', 'つまら', 'くだら', 'せわし', '情け', 'なさけ', '頼り', 'たより'].join('|');
+  var NEG_RULES = [
+    {
+      id: 'nai-wake',
+      item: '否定を重ねた言い方（〜ないわけではない）',
+      re: /ない(?:わけ|訳)では(?:ありませんでした|ありません|なかった|ない)/g,
+      reason: '「〜ないわけではない」は否定を2回重ねた言い方です。できるのか、できないのかが分かりにくくなります。',
+      example: '「〜できます（ただし…）」のように、肯定の言い方で書く（例: 収集できないわけではありません → 収集できます。ただし、先に申し込んでください）。'
+    },
+    {
+      id: 'naku-wa-nai',
+      item: '否定を重ねた言い方（〜なくはない／〜なくもない）',
+      re: /なく(?:は|も)(?:ありません|なかった|ない)/g,
+      reason: '「〜なくはない」「〜なくもない」は否定を2回重ねた言い方です。',
+      example: '「〜できます」のように、肯定の言い方で書く（例: 行けなくはない → 行けます）。'
+    },
+    {
+      id: 'nai-koto-nai',
+      item: '否定を重ねた言い方（〜ないことはない）',
+      re: /ない(?:こと|事)(?:は|も)(?:ありません|なかった|ない)/g,
+      reason: '「〜ないことはない」は否定を2回重ねた言い方です。',
+      example: '「〜できます」のように、肯定の言い方で書く（例: 使えないことはありません → 使えます）。'
+    },
+    {
+      id: 'must',
+      item: '否定を重ねた言い方（〜なければならない）',
+      re: /な(?:ければ|くては|くちゃ)(?:なりません|ならな[いかく]|いけません|いけな[いかく]|だめ|ダメ)|ないと(?:いけません|いけな[いかく]|だめ|ダメ)/g,
+      reason: '「〜なければならない」は否定を重ねた形です。してほしいことをそのまま書くほうが分かりやすいです。',
+      example: '「〜してください」にする（例: 出さなければなりません → 出してください）。'
+    },
+    {
+      id: 'cond-neg',
+      item: '否定を重ねた言い方（〜ないと〜ない）',
+      // 「ないと」の後の「う・こ・き」（ないとう・ないところ・ないとき）は見ない
+      // 後ろの「ない」が形容詞の一部（危ない・少ない・もったいない 等）なら否定と数えない（#188）
+      re: new RegExp('(ないと(?![うこき])|なければ)[^、，,。！？!?]{0,30}?(?:ません|(?<!' + ADJ_NAI + ')ない)', 'g'),
+      condOnly: true,
+      reason: '「〜ないと〜ない」「〜なければ〜ない」は、条件と結果の両方が否定で、分かりにくくなります。',
+      example: '「〜すると〜できます」「先に〜してください」のように、肯定の言い方で書く（例: 申し込まないと収集できません → 先に申し込んでください。申し込むと収集できます）。'
+    }
+  ];
+
+  function findNegation(s) {
+    var out = [];
+    var used = [];
+    NEG_RULES.forEach(function (rule) {
+      rule.re.lastIndex = 0;
+      var m;
+      while ((m = rule.re.exec(s)) !== null) {
+        var a = extendBack(s, m.index);
+        var b = m.index + m[0].length;
+        // 「〜ないと〜ない」は条件の所だけで重なりを見る（「〜ないといけない」は must に任せる）
+        var chkB = rule.condOnly ? m.index + m[1].length : b;
+        if (overlaps(used, rule.condOnly ? m.index : a, chkB)) { rule.re.lastIndex = m.index + 1; continue; }
+        used.push([a, b]);
+        out.push({
+          category: 'negation', rule: rule.id, item: rule.item,
+          match: s.slice(a, b), index: a, length: b - a,
+          reason: rule.reason, example: rule.example, note: NEG_NOTE,
+          source: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url, section: NEG_SOURCE }
+        });
+      }
+    });
+    return out;
+  }
+
+  // ---- カタカナ語・略語・難しい漢語（出典つきの言い換え表, #190）----
+  // 出典の無い語は入れない。p. は PDF の何ページ目か（PDF の最初のページを1と数える）
+  var VS = {
+    osaka: { title: '大阪府「やさしい日本語」用語集', url: 'https://www.pref.osaka.lg.jp/documents/11368/5.pdf' },
+    mie: { title: '三重県「やさしい日本語ガイドライン」（令和7年1月）', url: 'https://www.pref.mie.lg.jp/common/content/001173183.pdf' },
+    fukuoka: { title: '福岡市「使ってみよう『やさしい日本語』」用語集（監修: 弘前大学 佐藤和之）', url: 'https://www.city.fukuoka.lg.jp/soki/kokusai/shisei/japanese/documents/sassi.pdf' },
+    yokohama: { title: '横浜市「『やさしい日本語』で伝える」第4版', url: 'https://www.moj.go.jp/isa/content/930005564.pdf' },
+    guide: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url },
+    guideAll: { title: '出入国在留管理庁・文化庁「在留支援のためのやさしい日本語ガイドライン」（付録の語の一覧つき）', url: 'https://www.moj.go.jp/isa/content/001381623.pdf' },
+    work: { title: '出入国在留管理庁「やさしい日本語研修教材例 別冊ワーク集 書き言葉編（講師用）」', url: 'https://www.moj.go.jp/isa/content/001421914.pdf' },
+    kawasaki: { title: '川崎市〈やさしい日本語〉ガイドライン 第2版', url: 'https://www.city.kawasaki.jp/250/cmsfiles/contents/0000127/127357/pdf1_yasasihi2023.pdf' },
+    hamamatsu: { title: '浜松市「やさしい日本語」活用の手引き', url: 'https://www.city.hamamatsu.shizuoka.jp/documents/98705/yasashii.pdf' },
+    yachiyo: { title: '八千代市「『やさしい日本語』を使ってみよう」', url: 'https://www.city.yachiyo.lg.jp/uploaded/attachment/5082.pdf' },
+    sakai: { title: '堺市「『やさしい日本語』とは」', url: 'https://www.city.sakai.lg.jp/shisei/kokusai/kyosei/shien_kouryu/yasashii-nihongo.html' },
+    jmaEew: { title: '気象庁・内閣府・観光庁「緊急地震速報の多言語辞書」（平成27年6月）', url: 'https://www.jma.go.jp/jma/press/1503/30a/eew20150603_dictionary.pdf' }
+  };
+  // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）この語のすぐ後ろに続いたら当てない文字]
+  // 6つ目は、後ろに字が続いて別の物の名前になる語のため（「火災警報器」は機械の名前で、気象の警報ではない, #207）
+  var VOCAB_ROWS = [
+    // 役所・手続き
+    ['提出', 'kango', '出す（例: 窓口に提出してください → こちらに出してください）', 'yachiyo', 'p.2'],
+    ['持参', 'kango', '持ってくる', 'hamamatsu', 'p.9'],
+    ['記入', 'kango', '書く', 'osaka', 'p.3'],
+    ['至急', 'kango', '今すぐ（例: 至急警察に通報してください → 今すぐ警察に電話してください）', 'mie', 'p.13'],
+    ['来庁', 'kango', '来る（例: 来庁してください → 来てください）', 'work', 'p.7'],
+    ['返送', 'kango', '送る', 'guide', 'p.17'],
+    ['郵送|発送', 'kango', '送る', 'hamamatsu', 'p.15'],
+    ['交付', 'kango', '役所が出した書類（紙）をもらうこと', 'yokohama', 'p.26'],
+    ['確認', 'kango', 'よく見る', 'fukuoka', 'p.24'],
+    ['押印|捺印', 'kango', 'はんこを押す', 'mie', 'p.7'],
+    ['印鑑', 'kango', 'はんこ', 'guide', 'p.17'],
+    ['利用', 'kango', '使う', 'kawasaki', 'p.14'],
+    ['購入', 'kango', '買う', 'osaka', 'p.5'],
+    ['変更', 'kango', '変わる', 'osaka', 'p.5'],
+    ['世帯', 'kango', '同じ家で一緒に生活する人のグループ', 'yokohama', 'p.35'],
+    ['転入', 'kango', 'ほかの場所から引っ越してくる', 'osaka', 'p.7'],
+    ['滞納', 'kango', 'まだ払っていない', 'kawasaki', 'p.14'],
+    ['免除', 'kango', 'いらなくなること', 'fukuoka', 'p.21'],
+    ['必着', 'kango', '必ず着くようにする', 'fukuoka', 'p.21'],
+    ['公共交通機関', 'kango', '電車やバス', 'guide', 'p.17'],
+    ['危険', 'kango', '危ない', 'mie', 'p.7'],
+    ['申請', 'kango', '役所にお願いすること（例: 申請してください → 役所にお願いしてください）', 'yokohama', 'p.33'],
+    ['期限', 'kango', '決まった日（例: 期限までに払ってください → 決まった日までに払ってください）', 'yokohama', 'p.28'],
+    ['実施', 'kango', 'する（例: 調査を実施した → 調査した）', 'kawasaki', 'p.16'],
+    ['徒歩', 'kango', '歩く', 'osaka', 'p.6'],
+    // ごみ
+    ['可燃ごみ|可燃ゴミ', 'kango', 'もえるごみ', 'osaka', 'p.5'],
+    ['不燃ごみ|不燃ゴミ', 'kango', 'もえないごみ', 'osaka', 'p.5'],
+    ['粗大ごみ|粗大ゴミ', 'kango', '大きなごみ', 'osaka', 'p.5'],
+    ['分別', 'kango', 'わける', 'osaka', 'p.5'],
+    ['収集', 'kango', '集める', 'fukuoka', 'p.22'],
+    ['回収', 'kango', '集める（ごみをとりにくる）', 'osaka', 'p.5'],
+    // 予防接種・病院
+    ['予防接種|接種', 'kango', '病気にならないためのちゅうしゃ（注射）', 'osaka', 'p.3'],
+    ['問診票', 'kango', '体の悪いところをきく紙', 'osaka', 'p.3'],
+    ['受診', 'kango', '病院に行く（例: 医療機関を受診してください → 病院に行ってください）', 'kawasaki', 'p.14'],
+    ['健康診断', 'kango', '体が元気かしらべる', 'osaka', 'p.3'],
+    ['アレルギー', 'katakana', '体の具合が悪くなること', 'fukuoka', 'p.23'],
+    // 学校
+    ['保護者', 'kango', 'こどもの家族、お父さん、お母さんなど', 'osaka', 'p.9'],
+    ['欠席', 'kango', '学校を休む', 'osaka', 'p.10'],
+    ['下校', 'kango', '学校から家へかえる', 'osaka', 'p.10'],
+    ['登校', 'kango', '学校へ行く', 'osaka', 'p.10'],
+    ['遅刻', 'kango', '時間におくれて学校へ行く', 'osaka', 'p.10'],
+    ['上履き|上靴', 'kango', 'たてものの中ではくくつ', 'osaka', 'p.9'],
+    ['給食', 'kango', '学校が用意するごはん', 'osaka', 'p.10'],
+    // 防災
+    ['避難', 'kango', 'にげる', 'osaka', 'p.1'],
+    ['避難所', 'kango', 'にげるところ（家のかわりに住むところ）', 'osaka', 'p.1'],
+    ['余震', 'kango', '語は残して説明を足す（例: 余震（あとからくる地震））', 'guide', 'p.10'],
+    ['断水', 'kango', '水がでない', 'osaka', 'p.1'],
+    ['停電', 'kango', '電気がつかない', 'osaka', 'p.1'],
+    ['土砂崩れ', 'kango', '山がこわれる（土や石が落ちてくる）', 'osaka', 'p.2'],
+    ['警報', 'kango', 'つよい注意のお知らせ', 'osaka', 'p.1', '器'],
+    ['注意報', 'kango', '注意のお知らせ', 'osaka', 'p.2'],
+    ['行方不明', 'kango', 'どこにいるかわからない', 'osaka', 'p.1'],
+    ['負傷者', 'kango', 'けがをした人', 'osaka', 'p.1'],
+    ['緊急', 'kango', 'すぐに', 'osaka', 'p.1'],
+    ['緊急地震速報', 'kango', '語は残して説明を足す（例: 緊急地震速報＜地震のお知らせ＞。声で伝えるときは「地震が来ます」）', 'jmaEew', 'p.25'],
+    ['身の安全を確保', 'kango', '自分の体を守る（例: 身の安全を確保してください → 自分の体を守ってください）', 'fukuoka', 'p.27'],
+    ['高台', 'kango', '高いところ', 'osaka', 'p.2'],
+    ['津波', 'kango', '地震のあとに海の水がたくさんくる', 'osaka', 'p.2'],
+    ['土砂災害', 'kango', '山から石や砂が落ちてくる', 'fukuoka', 'p.26'],
+    // カタカナ語
+    ['キャンセル', 'katakana', 'やめる（例: キャンセルします → やめます）', 'sakai', '言い換え例の表'],
+    ['ルール', 'katakana', '決まっていること', 'osaka', 'p.6'],
+    ['サービス', 'katakana', 'してもらえること', 'osaka', 'p.6'],
+    ['デマ', 'katakana', 'うその話', 'osaka', 'p.2'],
+    ['フリーダイヤル', 'katakana', '無料でかかる電話番号', 'hamamatsu', 'p.7'],
+    ['ライフライン', 'katakana', '電気やガスや水道', 'fukuoka', 'p.27'],
+    ['ハザードマップ', 'katakana', '災害が起きたときに、危ない場所や逃げる場所が書いてある地図', 'guideAll', 'p.34'],
+    ['パンフレット', 'katakana', '案内や説明を書いている紙', 'fukuoka', 'p.21'],
+    ['リサイクル', 'katakana', 'もう一度使う', 'fukuoka', 'p.22'],
+    ['マイナンバーカード', 'katakana', '語は残して説明を足す（例: マイナンバーカード（顔写真付きのカード。マイナンバーが書いてある））', 'yokohama', 'p.47'],
+    // 略語
+    ['PTA|ＰＴＡ', 'ryakugo', '保護者（こどもの家族、お父さん、お母さんなど）と先生の会', 'osaka', 'p.10'],
+    ['スマホ', 'ryakugo', 'スマートフォン', 'mie', 'p.11'],
+    ['NG|ＮＧ', 'ryakugo', 'やってはいけないこと', 'mie', 'p.11'],
+    ['健診', 'ryakugo', '健康診断', 'mie', 'p.7']
+  ];
+  var VOCAB_KIND = {
+    kango: { item: '難しい漢語', reason: 'は漢字の多い硬い語です。ガイドラインでは、難しい言葉を分かりやすい言葉に言い換えるよう勧めています。' },
+    katakana: { item: 'カタカナ語', reason: 'はカタカナ語です。外国の人にも意味が通じるとは限りません（英語と意味や発音が違うことがあります）。' },
+    ryakugo: { item: '略語', reason: 'は略語です。元の語や説明が無いと、意味が分かりにくいです。' }
+  };
+  var VOCAB = VOCAB_ROWS.map(function (r) {
+    var src = VS[r[3]];
+    return { words: r[0].split('|'), kind: r[1], example: r[2], notBefore: r[5] || '',
+      source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
+  });
+  // 長い語から先に当てる（「避難所」を「避難」より先に）
+  var VOCAB_FORMS = [];
+  VOCAB.forEach(function (v) { v.words.forEach(function (w) { VOCAB_FORMS.push({ w: w, v: v }); }); });
+  VOCAB_FORMS.sort(function (a, b) { return b.w.length - a.w.length; });
+
+  // 長い語の途中に当てない: 語の端の文字と、その外の文字が同じ種類（漢字・カタカナ・ローマ字）なら出さない
+  // （ただし難しい漢語は、漢字の続く長い語の一部でも当てる。findVocab を見る）
+  function charKind(c) {
+    if (!c) return '';
+    if (/[一-龯々]/.test(c)) return 'k';
+    if (/[ァ-ヺー]/.test(c)) return 'K';
+    if (/[A-Za-zＡ-Ｚａ-ｚ]/.test(c)) return 'A';
+    return '';
+  }
+  function findVocab(s) {
+    var out = [];
+    var used = [];
+    var seen = {};
+    VOCAB_FORMS.forEach(function (f) {
+      var from = 0, i;
+      while ((i = s.indexOf(f.w, from)) >= 0) {
+        from = i + 1;
+        var j = i + f.w.length;
+        var k1 = charKind(f.w.charAt(0)), k2 = charKind(f.w.charAt(f.w.length - 1));
+        // 難しい漢語は、漢字の続く長い語の一部でも当てる（「大雨警報」の「警報」）。
+        // カタカナ語・略語は誤検出が多いので、長い語の途中には当てない
+        var inside = f.v.kind === 'kango';
+        if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
+        if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
+        // 後ろに続くと別の物の名前になる字があれば当てない（「警報器」）
+        if (f.v.notBefore && s.charAt(j) && f.v.notBefore.indexOf(s.charAt(j)) >= 0) continue;
+        if (overlaps(used, i, j)) continue;
+        used.push([i, j]);
+        // 同じ語は1つの文に1件だけ
+        if (seen[f.v.words[0]]) continue;
+        seen[f.v.words[0]] = true;
+        var kind = VOCAB_KIND[f.v.kind];
+        // つながった語の全体（前後に続く漢字を伸ばす）
+        var a = i, b = j;
+        if (inside) {
+          while (a > 0 && charKind(s.charAt(a - 1)) === 'k') a--;
+          while (b < s.length && charKind(s.charAt(b)) === 'k') b++;
+        }
+        var head = (a < i || b > j) ? '「' + s.slice(a, b) + '」の中の' : '';
+        out.push({
+          category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
+          match: f.w, index: i, length: f.w.length,
+          reason: head + '「' + f.w + '」' + kind.reason,
+          example: '言い換えの例: ' + f.v.example + '。',
+          note: NOTE, source: f.v.source
+        });
+      }
+    });
+    return out;
+  }
+
+  function checkSentence(s) {
+    var f = findKeigo(s).concat(findDates(s), findNegation(s));
+    // ほかの項目と同じ範囲に重なる語は出さない（「ご確認ください」は敬語の1件だけ）
+    var taken = f.map(function (x) { return [x.index, x.index + x.length]; });
+    f = f.concat(findVocab(s).filter(function (x) { return !overlaps(taken, x.index, x.index + x.length); }), findLong(s));
+    f.sort(function (a, b) { return a.index - b.index; });
+    return f;
+  }
+
+  function checkText(text) {
+    return splitSentences(text).map(function (sen) {
+      return { text: sen.text, start: sen.start, findings: checkSentence(sen.text) };
+    });
+  }
+
+  var api = {
+    splitSentences: splitSentences,
+    checkSentence: checkSentence,
+    checkText: checkText,
+    warekiToSeireki: warekiToSeireki,
+    makeDate: makeDate,
+    WEEK: WEEK,
+    LONG_LIMIT: LONG_LIMIT,
+    VOCAB: VOCAB,
+    NONE_MESSAGE: 'この段階で見ている項目（敬語・硬い文末、日付・時刻、長すぎる文、否定を重ねた言い方、カタカナ語・略語・難しい漢語）には当たりませんでした。' +
+      '語は言い換え表にある' + VOCAB.length + '語だけを見ています。表に無い語は自分で確かめてください。'
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.YasashiiCheck = api;
+})(this);

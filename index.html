@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>やさしい日本語の点検</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+         line-height: 1.7; color: #1f2328; background: #f6f7f9; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 8px 0 4px; }
+  .lead { margin: 0 0 12px; color: #444; font-size: .95rem; }
+  textarea { width: 100%; min-height: 160px; padding: 10px; font: inherit; font-size: 1rem;
+             border: 1px solid #b8bec6; border-radius: 6px; resize: vertical; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 16px; }
+  button { font: inherit; padding: 8px 20px; border-radius: 6px; border: 1px solid #2457a6;
+           background: #2f6bd1; color: #fff; cursor: pointer; }
+  button.sub { background: #fff; color: #2457a6; }
+  .privacy { font-size: .85rem; color: #555; }
+  .summary { margin: 0 0 12px; font-weight: bold; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px;
+         background: #fff; border: 1px solid #dde1e6; border-radius: 6px; padding: 12px; margin-bottom: 10px; }
+  .row.clean { grid-template-columns: 1fr; color: #555; }
+  .sentence { overflow-wrap: anywhere; font-size: 1.05rem; }
+  mark { background: #ffe08a; padding: 0 1px; border-bottom: 2px solid #d49b00; }
+  mark.date { background: #cfe6ff; border-bottom-color: #2f6bd1; }
+  mark.negation { background: #f6d3e6; border-bottom-color: #b0306f; }
+  mark.vocab { background: #e8ddfb; border-bottom-color: #6a3fc1; }
+  mark.split { background: #e3f4dc; border-bottom: 2px dashed #3a8a28; }
+  mark.split::after { content: "／"; color: #3a8a28; font-weight: bold; }
+  .findings { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .f { border-left: 4px solid #d49b00; padding: 4px 0 4px 10px; font-size: .92rem; overflow-wrap: anywhere; }
+  .f.date { border-left-color: #2f6bd1; }
+  .f.negation { border-left-color: #b0306f; }
+  .f.vocab { border-left-color: #6a3fc1; }
+  .f.long { border-left-color: #3a8a28; }
+  .f .item { font-weight: bold; }
+  .f .hit { font-family: inherit; background: #f0f0f0; padding: 0 4px; border-radius: 3px; }
+  .f p { margin: 2px 0; }
+  .f .ex::before { content: "直し方の例: "; font-weight: bold; }
+  .f .note { color: #8a4b00; font-size: .85rem; }
+  .f .src { color: #555; font-size: .82rem; }
+  .f a { color: #2457a6; }
+  .empty { background: #fff; border: 1px solid #dde1e6; border-radius: 6px; padding: 12px; }
+  footer { margin: 24px 0 8px; font-size: .82rem; color: #555; }
+  @media (max-width: 640px) {
+    main { padding: 10px; }
+    .row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>やさしい日本語の点検</h1>
+  <p class="lead">外国人住民に向けたお知らせの下書きを貼ると、「やさしい日本語」のガイドラインに照らして<strong>確かめる候補</strong>を、元の文の場所に印を付けて出します。直すのはあなたです。この段階で見ているのは <strong>敬語・硬い文末</strong>・<strong>日付・時刻</strong>・<strong>長すぎる文</strong>（50字を超える文）・<strong>否定を重ねた言い方</strong>・<strong>カタカナ語・略語・難しい漢語</strong>（言い換え表にある73語だけ）です。表に無い難しい語は見ていないので、自分で確かめてください。長すぎる文では、分けられそうな所に「／」の印を付けます。</p>
+
+  <label for="src" class="privacy">文章（この画面の中だけで点検します。どこにも送りません）</label>
+  <textarea id="src" placeholder="ここにお知らせの文章を貼ってください"></textarea>
+  <div class="bar">
+    <button id="run" type="button">点検する</button>
+    <button id="sample" type="button" class="sub">例文を入れる</button>
+  </div>
+
+  <div id="out" aria-live="polite"></div>
+
+  <footer>
+    出典: <a href="https://www.moj.go.jp/isa/content/930006072.pdf" target="_blank" rel="noopener">出入国在留管理庁・文化庁「在留支援のためのやさしい日本語ガイドライン」</a>。
+    指摘は機械が形で探した候補です。誤りと決まったわけではありません。言い換えは例なので、条件・数字・日付が消えていないか必ず確かめてください。
+  </footer>
+</main>
+<script src="check.js"></script>
+<script>
+(function () {
+  var C = window.YasashiiCheck;
+  var src = document.getElementById('src');
+  var out = document.getElementById('out');
+  var SAMPLE = '可燃ごみの収集日は毎週月曜日となっておりますので、前日の夜には出さないようご協力をお願いいたします。なお、粗大ごみについては事前にお申し込みいただかないと収集できないわけではありませんが、ご確認ください。予防接種は令和7年1月10日から受け付けます。受付は3時までです。';
+
+  function esc(s) {
+    return s.replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // 当たった箇所に印を付ける（重なりはまとめる）
+  function highlight(text, findings) {
+    // 長すぎる文は文全体ではなく、分けられそうな所（marks）に印を付ける
+    var spans = [];
+    findings.forEach(function (f) {
+      if (!f.noMark) spans.push({ a: f.index, b: f.index + f.length, cls: f.category === 'keigo' ? '' : f.category });
+      (f.marks || []).forEach(function (k) { spans.push({ a: k.index, b: k.index + k.length, cls: 'split' }); });
+    });
+    spans.sort(function (x, y) { return x.a - y.a; });
+    var merged = [];
+    spans.forEach(function (s) {
+      var last = merged[merged.length - 1];
+      // 重なったら1つにまとめる。種類が違えば、分ける候補の印（／）を優先し、それ以外は既定の色にする
+      if (last && s.a < last.b) {
+        last.b = Math.max(last.b, s.b);
+        if (last.cls !== s.cls) last.cls = (last.cls === 'split' || s.cls === 'split') ? 'split' : '';
+      }
+      else merged.push({ a: s.a, b: s.b, cls: s.cls });
+    });
+    var html = '', pos = 0;
+    merged.forEach(function (s) {
+      html += esc(text.slice(pos, s.a)) + '<mark' + (s.cls ? ' class="' + s.cls + '"' : '') + '>' + esc(text.slice(s.a, s.b)) + '</mark>';
+      pos = s.b;
+    });
+    return html + esc(text.slice(pos));
+  }
+
+  function finding(f) {
+    var box = el('div', 'f' + (f.category === 'keigo' ? '' : ' ' + f.category));
+    var head = el('p');
+    head.appendChild(el('span', 'item', f.item));
+    head.appendChild(document.createTextNode(' '));
+    head.appendChild(el('span', 'hit', f.match));
+    box.appendChild(head);
+    box.appendChild(el('p', null, f.reason));
+    box.appendChild(el('p', 'ex', f.example));
+    box.appendChild(el('p', 'note', f.note));
+    var src = el('p', 'src', '出典: ');
+    var a = el('a', null, f.source.title);
+    a.href = f.source.url; a.target = '_blank'; a.rel = 'noopener';
+    src.appendChild(a);
+    src.appendChild(document.createTextNode('（' + f.source.section + '）'));
+    box.appendChild(src);
+    return box;
+  }
+
+  function run() {
+    out.innerHTML = '';
+    var res = C.checkText(src.value);
+    if (res.length === 0) { out.appendChild(el('p', 'empty', '文章を貼ってから「点検する」を押してください。')); return; }
+    var n = res.reduce(function (k, s) { return k + s.findings.length; }, 0);
+    if (n === 0) { out.appendChild(el('p', 'empty', C.NONE_MESSAGE)); return; }
+    out.appendChild(el('p', 'summary', res.length + ' 文のうち、' + res.filter(function (s) { return s.findings.length; }).length + ' 文に、確かめる候補が ' + n + ' 件あります。'));
+    res.forEach(function (s) {
+      var row = el('div', 'row' + (s.findings.length ? '' : ' clean'));
+      var sen = el('div', 'sentence');
+      sen.innerHTML = highlight(s.text, s.findings);
+      row.appendChild(sen);
+      if (s.findings.length) {
+        var list = el('div', 'findings');
+        s.findings.forEach(function (f) { list.appendChild(finding(f)); });
+        row.appendChild(list);
+      }
+      out.appendChild(row);
+    });
+  }
+
+  document.getElementById('run').addEventListener('click', run);
+  document.getElementById('sample').addEventListener('click', function () { src.value = SAMPLE; run(); });
+})();
+</script>
+</body>
+</html>
