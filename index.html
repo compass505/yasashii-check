@@ -39,6 +39,8 @@
   .f .hit { font-family: inherit; background: #f0f0f0; padding: 0 4px; border-radius: 3px; }
   .f p { margin: 2px 0; }
   .f .ex::before { content: "直し方の例: "; font-weight: bold; }
+  /* 語の行は check.js が「書き方の例: 」「言い換えの例: 」を頭に付けるので、見出しを重ねない（#219） */
+  .f.vocab .ex::before { content: none; }
   .f .note { color: #8a4b00; font-size: .85rem; }
   .f .src { color: #555; font-size: .82rem; }
   .f a { color: #2457a6; }
