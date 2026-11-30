@@ -17,15 +17,31 @@
   }
 
   // ---- 文に区切る ----
+  // 「。！？」で区切る。ただし、かっこの中（「マイナンバーカード（顔写真付きのカード。…）」）では区切らない（#237）。
+  // かっこは種類を問わず深さを数える。閉じ忘れがあっても、改行か文章の終わりで深さを0に戻して区切る
+  var OPEN_PAREN = '（(「『＜<〈【';
+  var CLOSE_PAREN = '）)」』＞>〉】';
+  var END_MARK = '。！？!?';
   function splitSentences(text) {
     var out = [];
-    var re = /[^。！？!?\n]*(?:[。！？!?]+|\n|$)/g;
-    var m;
-    while ((m = re.exec(text)) !== null) {
-      if (m[0] === '') { re.lastIndex++; if (re.lastIndex > text.length) break; continue; }
-      var raw = m[0].replace(/\n$/, '');
-      if (raw.trim() !== '') out.push({ text: raw, start: m.index });
+    var start = 0, depth = 0, i = 0;
+    function push(end) {
+      var raw = text.slice(start, end);
+      if (raw.trim() !== '') out.push({ text: raw, start: start });
     }
+    while (i < text.length) {
+      var c = text.charAt(i);
+      if (c === '\n') { push(i); start = i + 1; depth = 0; i++; continue; }
+      if (OPEN_PAREN.indexOf(c) >= 0) depth++;
+      else if (CLOSE_PAREN.indexOf(c) >= 0) { if (depth > 0) depth--; }
+      else if (depth === 0 && END_MARK.indexOf(c) >= 0) {
+        while (i < text.length && END_MARK.indexOf(text.charAt(i)) >= 0) i++;
+        push(i); start = i;
+        continue;
+      }
+      i++;
+    }
+    push(text.length);
     return out;
   }
 
@@ -768,9 +784,8 @@
   }
   // 語は残して説明を足す行（keep）で、語のすぐ後ろ（空白を挟まない）に説明のかっこが付いていれば、
   // もう直したものとみなして当てない（#228）。中身が正しい説明かは見ない
-  // かっこの中に「。」があると文がそこで切れる（「マイナンバーカード（顔写真付きのカード。…）」）ため、
-  // 閉じかっこが無いまま文の終わりまで続くものも、説明が付いているとみなす
-  var EXPLAIN_PAREN = /^(?:（[^（）]+(?:）|$)|\([^()]+(?:\)|$)|＜[^＜＞]+(?:＞|$)|<[^<>]+(?:>|$)|〈[^〈〉]+(?:〉|$)|「[^「」]+(?:」|$))/;
+  // かっこの中の「。」では文を区切らなくなった（#237）ので、閉じかっこまでそろったものだけを説明とみなす
+  var EXPLAIN_PAREN = /^(?:（[^（）]+）|\([^()]+\)|＜[^＜＞]+＞|<[^<>]+>|〈[^〈〉]+〉|「[^「」]+」)/;
   function hasExplain(s, j) { return EXPLAIN_PAREN.test(s.slice(j)); }
   // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
   function hasNamed(s, i) {
