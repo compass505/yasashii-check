@@ -127,8 +127,17 @@
   var SKIP_WORDS = 'なお|尚|また|ただし|おって|さらに|つきましては|そのため|そこで';
   var ONEGAI_SKIP_HEAD = new RegExp('^[\\s　]*(?:(?:' + SKIP_MARKS + ')[\\s　]*)?(?:(?:' + SKIP_WORDS + ')[、，,][\\s　]*)?');
 
+  // 「〇〇の」の〇〇が、払うもの・申し込むものでなく「だれ」「どんなとき」のこともある（#245）
+  // 「希望される方のお申し込みは」を「希望される方を申し込んで」にすると意味が変わるので、3つに分ける
+  // who: 人・場合の語で終わる → 「〇〇は、…〜してください」
+  // none: 用言の形（される・した・ご希望 など）を含み、何を指すか決められない → 〇〇を例に入れない
+  //   迷ったら入れない。意味の変わる例を見せるより、短い例のほうが害が小さい
+  // obj: それ以外の名詞 → 「〇〇を〜してください」
+  var ONEGAI_WHO = /(?:方|方々|人|者|皆様|皆さま|皆さん|世帯|家庭|児童|生徒|場合|とき|時|際)$/;
+  var ONEGAI_VERBISH = /(?:され|する|した|れる|れた|ご希望|ない|たい)/;
+
   // 表の語＋は の前の部分を、例に残す形にする（#239）。頭の印・つなぎの言葉は落とす
-  // obj: 「給食費の」→ 給食費（を）／adv: 「4月から、」「ご家庭での」→ 4月から・ご家庭で／none: 何も残さない
+  // obj: 「給食費の」→ 給食費（を）／adv: 「4月から、」「ご家庭での」→ 4月から・ご家庭で／none: 何も残さない／who: 「希望される方の」→ 希望される方（は）（#245）
   function onegaiPre(raw) {
     var text = raw, prev;
     do { prev = text; text = text.replace(ONEGAI_SKIP_HEAD, ''); } while (text !== prev && text);
@@ -136,7 +145,12 @@
     if (!text) return { kind: 'none', text: '', word: '' };
     var adv = text.match(/^(.*(?:で|から|へ|と))の$/);
     if (adv) return { kind: 'adv', text: text, word: adv[1] };
-    if (/の$/.test(text)) return { kind: 'obj', text: text, word: text.slice(0, -1) };
+    if (/の$/.test(text)) {
+      var word = text.slice(0, -1);
+      if (ONEGAI_WHO.test(word)) return { kind: 'who', text: text, word: word };
+      if (ONEGAI_VERBISH.test(word)) return { kind: 'none', text: text, word: '' };
+      return { kind: 'obj', text: text, word: word };
+    }
     return { kind: 'adv', text: text, word: text };
   }
 
@@ -183,6 +197,9 @@
       if (pre.kind === 'obj') {
         // 「給食費の」は「給食費を」にして動詞の前に置く
         to = (mid ? mid + '、' : '') + (pre.word.length <= 15 ? pre.word : '〜') + 'を' + best.verb;
+      } else if (pre.kind === 'who') {
+        // 「希望される方の」は「希望される方は、」として前に置く（#245）
+        to = (pre.word.length <= 15 ? pre.word : '〜') + 'は、' + mid + best.verb;
       } else if (pre.kind === 'adv') {
         // 「4月から、」「ご家庭での」は「4月から、」「ご家庭で、」として前に置く
         to = (pre.word.length <= 15 ? pre.word : '〜') + '、' + mid + best.verb;
