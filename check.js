@@ -702,11 +702,17 @@
   //   named: 語の前に「〇〇の」があるとき（「卵のアレルギー」）に、例の文をこれに替える（#228）
   // 「警報」は、気象の証拠・機械の証拠・どちらも無い、の三つに分けて判断する（#207 #214 #222 #238）。
   // 当てる／当てないの二択を形の一覧で決めると、一覧に無い形はどちらかに必ず倒れる。
-  // 一番困るのは、休校・災害のお知らせで「当たりませんでした」と黙ること。そこで、
-  //   機械の証拠（against）がある → 出さない（気象の証拠より優先: 「ガス警報器の警報が鳴ったら」）
-  //   気象の証拠（before/after）がある → ふつうの例と理由を出す
-  //   どちらも無い → 気象と決めつけない例と理由（unsure）で出す
-  // against: after は語のすぐ後ろ、before は語のすぐ前（「の」を挟んでもよい）、sentence は同じ文のどこか
+  // 一番困るのは、休校・災害のお知らせで「当たりませんでした」と黙ること。
+  // 証拠は強さで二段に分け、強い方から決める（#243）。語を足す前に、この順番を読むこと:
+  //   1. 語にくっついた証拠（強い）を見る。気象: before/after、機械: against.before/against.after
+  //      気象だけ → ふつうの例と理由／機械だけ → 出さない／両方 → 決めつけない例と理由（unsure）
+  //   2. 強い証拠が無いときだけ、文の手がかり（弱い: against.sentence の「鳴」「作動」）を見る。
+  //      「警報が鳴」「警報は作動」のように、「警報」から句読点も別の主語（〜が）も挟まずに続くときだけ機械とみなす。
+  //      「雷が鳴って」「サイレンが鳴ったら」は別の物が鳴っているので、手がかりにしない
+  //   3. どれも無い → 気象と決めつけない例と理由（unsure）で出す
+  //   前は機械の証拠を1つでも見たら他を見ずに捨て、しかも「鳴」は文のどこでも効いたので、
+  //   「雷が鳴っていて大雨警報が出たら」で黙っていた（#243）
+  // against: after は語のすぐ後ろ、before は語のすぐ前（「の」を挟んでもよい）、sentence は上の 2 の形
   var KEIHOU_EVIDENCE = {
     before: ['大雨', '洪水', '暴風', '暴風雪', '大雪', '波浪', '高潮', '津波', '気象', '特別', '噴火'],
     after: ['が出', 'は出', 'も出', 'が発表', 'が発令', 'が解除', 'は解除', 'を発表', 'を発令', 'を解除',
@@ -842,12 +848,21 @@
     if (/[A-Za-zＡ-Ｚａ-ｚ]/.test(c)) return 'A';
     return '';
   }
-  // 機械の警報だという証拠（#238）。語の前は漢字に限らず見る（「ガス警報器」の「ガス」はカタカナ）
+  // 機械の警報だという、語にくっついた証拠（強い。#238）。語の前は漢字に限らず見る（「ガス警報器」の「ガス」はカタカナ）
   function hasAgainst(s, i, j, ag) {
     var pre = s.slice(0, i);
     return ag.after.some(function (w) { return s.substr(j, w.length) === w; }) ||
-      ag.before.some(function (w) { return pre.slice(-w.length) === w || pre.slice(-w.length - 1) === w + 'の'; }) ||
-      ag.sentence.some(function (w) { return s.indexOf(w) >= 0; });
+      ag.before.some(function (w) { return pre.slice(-w.length) === w || pre.slice(-w.length - 1) === w + 'の'; });
+  }
+  // 機械の警報だという、文の手がかり（弱い。#243）。「警報が鳴」「警報は作動」のように、
+  // 語の後ろから「鳴」「作動」まで句読点を挟まず、語のすぐ後ろの「が・は・も」の外に「が」（別の主語）が無いときだけ
+  function hasAgainstWeak(s, j, ag) {
+    var rest = s.slice(j), k = -1;
+    ag.sentence.forEach(function (w) { var x = rest.indexOf(w); if (x >= 0 && (k < 0 || x < k)) k = x; });
+    if (k < 0) return false;
+    var mid = rest.slice(0, k);
+    if (/[、。，．,.!?！？\s]/.test(mid)) return false;
+    return mid.replace(/^[がはも]/, '').indexOf('が') < 0;
   }
   function hasEvidence(s, i, j, ev) {
     var a = i;
@@ -883,14 +898,18 @@
         var inside = f.v.kind === 'kango';
         if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
         if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
-        // 証拠で判断する行: 機械の証拠（「警報装置」「警報が鳴ったら」）は当てない。
-        // 気象の証拠（「大雨警報」「警報が出ています」）はふつうに、どちらも無ければ決めつけない文で当てる（#238）
+        // 証拠で判断する行（順番は KEIHOU_EVIDENCE の上のコメント）: 語にくっついた強い証拠を先に見て、
+        // 無いときだけ文の弱い手がかりを見る（#243）。どちらとも決まらなければ決めつけない文で当てる（#238）
         var unsure = null;
-        if (f.v.evidence) {
-          if (f.v.evidence.against && hasAgainst(s, i, j, f.v.evidence.against)) continue;
-          if (!hasEvidence(s, i, j, f.v.evidence)) {
-            if (!f.v.evidence.unsure) continue;
-            unsure = f.v.evidence.unsure;
+        var ev = f.v.evidence;
+        if (ev) {
+          var weather = hasEvidence(s, i, j, ev);
+          var machine = !!ev.against && hasAgainst(s, i, j, ev.against);
+          if (machine && !weather) continue;
+          if (!weather && ev.against && ev.against.sentence && hasAgainstWeak(s, j, ev.against)) continue;
+          if (!weather || machine) {
+            if (!ev.unsure) continue;
+            unsure = ev.unsure;
           }
         }
         if (overlaps(used, i, j)) continue;
