@@ -121,11 +121,24 @@
     ['返事', '返事して']
   ];
 
-  // お知らせで文の前によく付く、飛ばしてよいもの（#212）。印・番号は1つ、つなぎの言葉は読点まで。
+  // お知らせで文の前によく付く、例から落とすもの（#212・#239）。一覧に無いものは落ちずに例に残る。印・番号は1つ、つなぎの言葉は読点まで。
   // 足すときはここだけを直す
-  var SKIP_MARKS = '[・※＊*●○〇■◆\\-－]|[①-⑩]|[0-9０-９]{1,2}[.．)）]|[（(][0-9０-９]{1,2}[)）]';
-  var SKIP_WORDS = 'なお|また|ただし|おって|さらに';
+  var SKIP_MARKS = '[・※＊*●○〇■◆★☆◎\\-－]|[①-⑩]|[0-9０-９]{1,2}[.．)）]|[（(][0-9０-９]{1,2}[)）]';
+  var SKIP_WORDS = 'なお|尚|また|ただし|おって|さらに|つきましては|そのため|そこで';
   var ONEGAI_SKIP_HEAD = new RegExp('^[\\s　]*(?:(?:' + SKIP_MARKS + ')[\\s　]*)?(?:(?:' + SKIP_WORDS + ')[、，,][\\s　]*)?');
+
+  // 表の語＋は の前の部分を、例に残す形にする（#239）。頭の印・つなぎの言葉は落とす
+  // obj: 「給食費の」→ 給食費（を）／adv: 「4月から、」「ご家庭での」→ 4月から・ご家庭で／none: 何も残さない
+  function onegaiPre(raw) {
+    var text = raw, prev;
+    do { prev = text; text = text.replace(ONEGAI_SKIP_HEAD, ''); } while (text !== prev && text);
+    text = text.replace(/[\s　、，,]+$/, '');
+    if (!text) return { kind: 'none', text: '', word: '' };
+    var adv = text.match(/^(.*(?:で|から|へ|と))の$/);
+    if (adv) return { kind: 'adv', text: text, word: adv[1] };
+    if (/の$/.test(text)) return { kind: 'obj', text: text, word: text.slice(0, -1) };
+    return { kind: 'adv', text: text, word: text };
+  }
 
   // 「いたします」「申し上げます」の直し方の例を、当たった所の前の言葉に合わせて作る（#184）
   // 「検温をお願いいたします」なら「検温してください」。前の「ご」「お」は落とす
@@ -149,15 +162,34 @@
     if (w) {
       return head + '（例: ' + w[0] + m[0] + ' → ' + w[2] + 'してください）。';
     }
-    // 「お支払いは、4月20日までにお願いいたします」のように、文の頭が表の語＋は／については（#204）
-    // 文の頭かどうかは、前に付く印・つなぎの言葉（ONEGAI_SKIP_HEAD）を飛ばしてから見る（#212）
-    var bodyBefore = before.replace(ONEGAI_SKIP_HEAD, '');
+    // 「お支払いは、4月20日までにお願いいたします」のように、表の語＋は／については（#204）
+    // 文の頭に限らず、「お願い」より前で一番後ろのものを探す（#239）。「給食費のお支払いは」「つきましては、お申し込みは」も同じに扱う
+    var best = null;
     for (var j = 0; j < ONEGAI_RENYOU.length; j++) {
-      var h = bodyBefore.match(new RegExp('^[\\s　]*(お?' + ONEGAI_RENYOU[j][0] + '(?:については|は))[、，,]?[\\s　]*(.*)お願い$'));
-      if (h) {
-        var mid = h[2].length <= 15 ? h[2] : '〜';
-        return head + '（例: ' + h[1] + '、' + mid + 'お願い' + m[0] + ' → ' + mid + ONEGAI_RENYOU[j][1] + 'ください）。';
+      var h = before.match(new RegExp('^(.*)(お?' + ONEGAI_RENYOU[j][0] + '(?:については|は))[、，,]?[\\s　]*(.*)お願い$'));
+      if (!h) continue;
+      // 前の (.*) が「お」まで取るので、語の側へ戻す
+      if (/お$/.test(h[1]) && h[2].charAt(0) !== 'お') { h[1] = h[1].slice(0, -1); h[2] = 'お' + h[2]; }
+      if (!best || h[1].length > best.h[1].length) best = { h: h, verb: ONEGAI_RENYOU[j][1] };
+    }
+    if (best) {
+      var h2 = best.h;
+      var mid = h2[3].length <= 15 ? h2[3] : '〜';
+      var pre = onegaiPre(h2[1]);
+      var preShown = pre.text.length <= 15 ? pre.text : '〜';
+      if (pre.text && !/の$/.test(pre.text)) preShown += '、';
+      var shown = preShown + h2[2] + '、' + mid + 'お願い' + m[0];
+      var to;
+      if (pre.kind === 'obj') {
+        // 「給食費の」は「給食費を」にして動詞の前に置く
+        to = (mid ? mid + '、' : '') + (pre.word.length <= 15 ? pre.word : '〜') + 'を' + best.verb;
+      } else if (pre.kind === 'adv') {
+        // 「4月から、」「ご家庭での」は「4月から、」「ご家庭で、」として前に置く
+        to = (pre.word.length <= 15 ? pre.word : '〜') + '、' + mid + best.verb;
+      } else {
+        to = mid + best.verb;
       }
+      return head + '（例: ' + shown + ' → ' + to + 'ください）。';
     }
     // 「皆様にお願いいたします」「お早めにお願いいたします」のように、何をしてほしいかが前に無いお願い（#192）
     if (/お願い$/.test(before) && !/をお願い$/.test(before)) {
