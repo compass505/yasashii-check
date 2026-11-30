@@ -764,24 +764,32 @@
   // 「警報」は、気象の証拠・機械の証拠・どちらも無い、の三つに分けて判断する（#207 #214 #222 #238）。
   // 当てる／当てないの二択を形の一覧で決めると、一覧に無い形はどちらかに必ず倒れる。
   // 一番困るのは、休校・災害のお知らせで「当たりませんでした」と黙ること。
+  // 判断の向き（#249）: 見逃し（黙る）の害の方が、決めつけない文で出す害より大きい。
+  // 決めつけない文は「機械の警報なら、このままでよい」と言っているので、避難訓練のお便りに出ても害は小さい。
+  // だから黙ってよいのは、語にくっついた強い機械の証拠があるときだけ。弱い手がかりでは黙らない。
   // 証拠は強さで二段に分け、強い方から決める（#243）。語を足す前に、この順番を読むこと:
-  //   1. 語にくっついた証拠（強い）を見る。気象: before/after、機械: against.before/against.after
+  //   1. 語にくっついた証拠（強い）を見る。気象: before（「の」を挟んでもよい: 「津波の警報」）/after、
+  //      機械: against.before/against.after
   //      気象だけ → ふつうの例と理由／機械だけ → 出さない／両方 → 決めつけない例と理由（unsure）
-  //   2. 強い証拠が無いときだけ、文の手がかり（弱い: against.sentence の「鳴」「作動」）を見る。
-  //      「警報が鳴」「警報は作動」のように、「警報」から句読点も別の主語（〜が）も挟まずに続くときだけ機械とみなす。
-  //      「雷が鳴って」「サイレンが鳴ったら」は別の物が鳴っているので、手がかりにしない
-  //   3. どれも無い → 気象と決めつけない例と理由（unsure）で出す
+  //   2. 強い証拠が無いときは、文の手がかり（弱い）を見る。
+  //      災害の知らせ: 同じ文に sentence の語（Jアラート・防災無線・緊急速報 など）がある → ふつうの例と理由
+  //      （「鳴る」のは火災報知器だけでなく、Jアラート・防災無線の警報も鳴る。#249）
+  //   3. それも無い → 気象と決めつけない例と理由（unsure）で出す。
+  //      「警報が鳴」「警報は作動」は機械かもしれない程度の手がかりなので、黙る理由にしない（#249。前は against.sentence で黙っていた）。
+  //      前は「警報が鳴ったら」で黙っていて、「津波の警報が鳴ったら」「防災無線で警報が鳴ったら」を見逃した
   //   前は機械の証拠を1つでも見たら他を見ずに捨て、しかも「鳴」は文のどこでも効いたので、
   //   「雷が鳴っていて大雨警報が出たら」で黙っていた（#243）
-  // against: after は語のすぐ後ろ、before は語のすぐ前（「の」を挟んでもよい）、sentence は上の 2 の形
+  // against: after は語のすぐ後ろ、before は語のすぐ前（「の」を挟んでもよい）
   var KEIHOU_EVIDENCE = {
-    before: ['大雨', '洪水', '暴風', '暴風雪', '大雪', '波浪', '高潮', '津波', '気象', '特別', '噴火'],
+    before: ['大雨', '洪水', '暴風', '暴風雪', '大雪', '波浪', '高潮', '津波', '気象', '特別', '噴火', '避難', '緊急'],
+    // 災害の知らせの言葉。同じ文のどこにあっても、気象・災害の警報の手がかりにする（弱い。#249）
+    sentence: ['Jアラート', 'Ｊアラート', 'J-ALERT', 'Ｊ－ＡＬＥＲＴ', '防災無線', '防災行政無線', '緊急速報', '緊急地震速報',
+      '緊急警報放送', 'エリアメール'],
     after: ['が出', 'は出', 'も出', 'が発表', 'が発令', 'が解除', 'は解除', 'を発表', 'を発令', 'を解除',
       'の発表', 'の発令', 'の解除', '発表', '発令', '解除'],
     against: {
       after: ['器', '機', '音', 'ベル', '灯', '装置', 'システム', '設備', 'ブザー', 'ランプ'],
-      before: ['火災', 'ガス', '防犯', '非常'],
-      sentence: ['鳴', '作動']
+      before: ['火災', 'ガス', '防犯', '非常', '報知器', '警報器']
     },
     unsure: {
       example: '気象の警報なら、言い換えるか説明を足す（例: つよい注意のお知らせ）。火災報知器などの機械の警報なら、このままでよい',
@@ -915,22 +923,22 @@
     return ag.after.some(function (w) { return s.substr(j, w.length) === w; }) ||
       ag.before.some(function (w) { return pre.slice(-w.length) === w || pre.slice(-w.length - 1) === w + 'の'; });
   }
-  // 機械の警報だという、文の手がかり（弱い。#243）。「警報が鳴」「警報は作動」のように、
-  // 語の後ろから「鳴」「作動」まで句読点を挟まず、語のすぐ後ろの「が・は・も」の外に「が」（別の主語）が無いときだけ
-  function hasAgainstWeak(s, j, ag) {
-    var rest = s.slice(j), k = -1;
-    ag.sentence.forEach(function (w) { var x = rest.indexOf(w); if (x >= 0 && (k < 0 || x < k)) k = x; });
-    if (k < 0) return false;
-    var mid = rest.slice(0, k);
-    if (/[、。，．,.!?！？\s]/.test(mid)) return false;
-    return mid.replace(/^[がはも]/, '').indexOf('が') < 0;
-  }
   function hasEvidence(s, i, j, ev) {
     var a = i;
     while (a > 0 && charKind(s.charAt(a - 1)) === 'k') a--;
     var pre = s.slice(a, i);
-    return ev.before.some(function (w) { return pre.slice(-w.length) === w; }) ||
+    // 「津波の警報」「大雨の警報」: 「の」の前に続く漢字の語も見る（#249）
+    if (!pre && s.charAt(i - 1) === 'の') {
+      a = i - 1;
+      while (a > 0 && charKind(s.charAt(a - 1)) === 'k') a--;
+      pre = s.slice(a, i - 1);
+    }
+    return (!!pre && ev.before.some(function (w) { return pre.slice(-w.length) === w; })) ||
       ev.after.some(function (w) { return s.substr(j, w.length) === w; });
+  }
+  // 災害の知らせの言葉が同じ文にある（弱い気象・災害の手がかり。#249）
+  function hasEvidenceWeak(s, ev) {
+    return !!ev.sentence && ev.sentence.some(function (w) { return s.indexOf(w) >= 0; });
   }
   // 語は残して説明を足す行（keep）で、語のすぐ後ろ（空白を挟まない）に説明のかっこが付いていれば、
   // もう直したものとみなして当てない（#228）。中身が正しい説明かは見ない
@@ -960,14 +968,15 @@
         if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
         if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
         // 証拠で判断する行（順番は KEIHOU_EVIDENCE の上のコメント）: 語にくっついた強い証拠を先に見て、
-        // 無いときだけ文の弱い手がかりを見る（#243）。どちらとも決まらなければ決めつけない文で当てる（#238）
+        // 無いときだけ文の弱い手がかり（災害の知らせの言葉）を見る（#243 #249）。
+        // どちらとも決まらなければ決めつけない文で当てる（#238）。黙るのは強い機械の証拠だけのとき（#249）
         var unsure = null;
         var ev = f.v.evidence;
         if (ev) {
           var weather = hasEvidence(s, i, j, ev);
           var machine = !!ev.against && hasAgainst(s, i, j, ev.against);
           if (machine && !weather) continue;
-          if (!weather && ev.against && ev.against.sentence && hasAgainstWeak(s, j, ev.against)) continue;
+          if (!weather && !machine) weather = hasEvidenceWeak(s, ev);
           if (!weather || machine) {
             if (!ev.unsure) continue;
             unsure = ev.unsure;
