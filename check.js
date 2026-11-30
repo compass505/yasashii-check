@@ -630,6 +630,7 @@
   //     before: 語の前に続く漢字の語がこれで終わる（「大雨警報」の「大雨」）／after: 語のすぐ後ろがこれで始まる（「警報が出」）
   //   keep: 語は残して説明を足す行。理由の文を「言い換える」でなく「残して説明を足す」にする（#209）
   //   phrase: 語でなく言い回しの行。理由の文を「硬い言い回し」にする（#209）
+  //   named: 語の前に「〇〇の」があるとき（「卵のアレルギー」）に、例の文をこれに替える（#228）
   // 「警報」は、気象・災害の警報だという証拠があるときだけ当てる（#207 #214 #222）。
   // 「違う証拠」（器・音・ベル…）を並べる作りでは、一覧に無い語（警報装置・警報システム）や
   // 後ろに何も付かない機械の警報（ガス警報器の警報が鳴ったら）でまた出てしまうため、判断を逆にした
@@ -677,7 +678,8 @@
     ['問診票', 'kango', '体の悪いところをきく紙', 'osaka', 'p.3'],
     ['受診', 'kango', '病院に行く（例: 医療機関を受診してください → 病院に行ってください）', 'kawasaki', 'p.14'],
     ['健康診断', 'kango', '体が元気かしらべる', 'osaka', 'p.3'],
-    ['アレルギー', 'katakana', '語は残して、何のアレルギーかを書き、説明を足す（例: 卵のアレルギー（体の具合が悪くなること）。「アレルギー」だけを言い換えると、何を食べると具合が悪くなるのかが消えます）', 'fukuoka', 'p.23', { keep: true }],
+    ['アレルギー', 'katakana', '語は残して、何のアレルギーかを書き、説明を足す（例: 卵のアレルギー（体の具合が悪くなること）。「アレルギー」だけを言い換えると、何を食べると具合が悪くなるのかが消えます）', 'fukuoka', 'p.23',
+      { keep: true, named: '語は残して説明を足す（例: 卵のアレルギー（体の具合が悪くなること））' }],
     // 学校
     ['保護者', 'kango', 'こどもの家族、お父さん、お母さんなど', 'osaka', 'p.9'],
     ['欠席', 'kango', '学校を休む', 'osaka', 'p.10'],
@@ -740,7 +742,7 @@
     var src = VS[r[3]];
     var o = r[5] || {};
     return { words: r[0].split('|'), kind: r[1], example: r[2], evidence: o.evidence || null,
-      keep: !!o.keep, phrase: !!o.phrase,
+      keep: !!o.keep, phrase: !!o.phrase, named: o.named || null,
       source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
   });
   // 長い語から先に当てる（「避難所」を「避難」より先に）
@@ -764,6 +766,19 @@
     return ev.before.some(function (w) { return pre.slice(-w.length) === w; }) ||
       ev.after.some(function (w) { return s.substr(j, w.length) === w; });
   }
+  // 語は残して説明を足す行（keep）で、語のすぐ後ろ（空白を挟まない）に説明のかっこが付いていれば、
+  // もう直したものとみなして当てない（#228）。中身が正しい説明かは見ない
+  // かっこの中に「。」があると文がそこで切れる（「マイナンバーカード（顔写真付きのカード。…）」）ため、
+  // 閉じかっこが無いまま文の終わりまで続くものも、説明が付いているとみなす
+  var EXPLAIN_PAREN = /^(?:（[^（）]+(?:）|$)|\([^()]+(?:\)|$)|＜[^＜＞]+(?:＞|$)|<[^<>]+(?:>|$)|〈[^〈〉]+(?:〉|$)|「[^「」]+(?:」|$))/;
+  function hasExplain(s, j) { return EXPLAIN_PAREN.test(s.slice(j)); }
+  // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
+  function hasNamed(s, i) {
+    if (s.charAt(i - 1) !== 'の') return false;
+    var c = s.charAt(i - 2);
+    if (!c || /[\s、。，．,.!?！？・：:；;「」（）()]/.test(c)) return false;
+    return !/(?:^|[^ぁ-ん])[こそあど]$/.test(s.slice(Math.max(0, i - 3), i - 1));
+  }
   function findVocab(s) {
     var out = [];
     var used = [];
@@ -783,6 +798,8 @@
         if (f.v.evidence && !hasEvidence(s, i, j, f.v.evidence)) continue;
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
+        // 語は残す行に、もう説明のかっこが付いている（「余震（あとから来る地震）」）→ 直したものとして当てない
+        if (f.v.keep && hasExplain(s, j)) continue;
         // 同じ語は1つの文に1件だけ
         if (seen[f.v.words[0]]) continue;
         seen[f.v.words[0]] = true;
@@ -798,7 +815,7 @@
           category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
           match: f.w, index: i, length: f.w.length,
           reason: head + '「' + f.w + '」' + vocabReason(f.v),
-          example: (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + f.v.example + '。',
+          example: (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + (f.v.named && hasNamed(s, i) ? f.v.named : f.v.example) + '。',
           note: f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
         });
       }
