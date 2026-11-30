@@ -642,18 +642,32 @@
   };
   // [語（表記ゆれは | で区切る）, 区分, 言い換えの例, 出典, ページ, （任意）旗]
   // 旗は次の3つ（要るものだけ書く）:
-  //   evidence: 証拠があるときだけ当てる行。{ before: [...], after: [...] } を渡す。
+  //   evidence: 証拠で判断する行。{ before: [...], after: [...], against: {...}, unsure: {...} } を渡す（against・unsure は任意）。
   //     before: 語の前に続く漢字の語がこれで終わる（「大雨警報」の「大雨」）／after: 語のすぐ後ろがこれで始まる（「警報が出」）
   //   keep: 語は残して説明を足す行。理由の文を「言い換える」でなく「残して説明を足す」にする（#209）
   //   phrase: 語でなく言い回しの行。理由の文を「硬い言い回し」にする（#209）
   //   named: 語の前に「〇〇の」があるとき（「卵のアレルギー」）に、例の文をこれに替える（#228）
-  // 「警報」は、気象・災害の警報だという証拠があるときだけ当てる（#207 #214 #222）。
-  // 「違う証拠」（器・音・ベル…）を並べる作りでは、一覧に無い語（警報装置・警報システム）や
-  // 後ろに何も付かない機械の警報（ガス警報器の警報が鳴ったら）でまた出てしまうため、判断を逆にした
+  // 「警報」は、気象の証拠・機械の証拠・どちらも無い、の三つに分けて判断する（#207 #214 #222 #238）。
+  // 当てる／当てないの二択を形の一覧で決めると、一覧に無い形はどちらかに必ず倒れる。
+  // 一番困るのは、休校・災害のお知らせで「当たりませんでした」と黙ること。そこで、
+  //   機械の証拠（against）がある → 出さない（気象の証拠より優先: 「ガス警報器の警報が鳴ったら」）
+  //   気象の証拠（before/after）がある → ふつうの例と理由を出す
+  //   どちらも無い → 気象と決めつけない例と理由（unsure）で出す
+  // against: after は語のすぐ後ろ、before は語のすぐ前（「の」を挟んでもよい）、sentence は同じ文のどこか
   var KEIHOU_EVIDENCE = {
     before: ['大雨', '洪水', '暴風', '暴風雪', '大雪', '波浪', '高潮', '津波', '気象', '特別', '噴火'],
     after: ['が出', 'は出', 'も出', 'が発表', 'が発令', 'が解除', 'は解除', 'を発表', 'を発令', 'を解除',
-      'の発表', 'の発令', 'の解除', '発表', '発令', '解除']
+      'の発表', 'の発令', 'の解除', '発表', '発令', '解除'],
+    against: {
+      after: ['器', '機', '音', 'ベル', '灯', '装置', 'システム', '設備', 'ブザー', 'ランプ'],
+      before: ['火災', 'ガス', '防犯', '非常'],
+      sentence: ['鳴', '作動']
+    },
+    unsure: {
+      example: '気象の警報なら、言い換えるか説明を足す（例: つよい注意のお知らせ）。火災報知器などの機械の警報なら、このままでよい',
+      reason: 'は漢字の多い硬い語です。大雨などの気象の警報なら、ガイドラインでは分かりやすい言葉に言い換えるよう勧めています。' +
+        'ただ、この文だけでは気象の警報か機械の警報か分からないため、どちらか確かめてください。'
+    }
   };
   var VOCAB_ROWS = [
     // 役所・手続き
@@ -775,6 +789,13 @@
     if (/[A-Za-zＡ-Ｚａ-ｚ]/.test(c)) return 'A';
     return '';
   }
+  // 機械の警報だという証拠（#238）。語の前は漢字に限らず見る（「ガス警報器」の「ガス」はカタカナ）
+  function hasAgainst(s, i, j, ag) {
+    var pre = s.slice(0, i);
+    return ag.after.some(function (w) { return s.substr(j, w.length) === w; }) ||
+      ag.before.some(function (w) { return pre.slice(-w.length) === w || pre.slice(-w.length - 1) === w + 'の'; }) ||
+      ag.sentence.some(function (w) { return s.indexOf(w) >= 0; });
+  }
   function hasEvidence(s, i, j, ev) {
     var a = i;
     while (a > 0 && charKind(s.charAt(a - 1)) === 'k') a--;
@@ -809,8 +830,16 @@
         var inside = f.v.kind === 'kango';
         if (k1 && charKind(s.charAt(i - 1)) === k1 && !(inside && k1 === 'k')) continue;
         if (k2 && charKind(s.charAt(j)) === k2 && !(inside && k2 === 'k')) continue;
-        // 証拠があるときだけ当てる行（「大雨警報」「警報が出ています」は当て、「警報装置」「警報が鳴ったら」は当てない）
-        if (f.v.evidence && !hasEvidence(s, i, j, f.v.evidence)) continue;
+        // 証拠で判断する行: 機械の証拠（「警報装置」「警報が鳴ったら」）は当てない。
+        // 気象の証拠（「大雨警報」「警報が出ています」）はふつうに、どちらも無ければ決めつけない文で当てる（#238）
+        var unsure = null;
+        if (f.v.evidence) {
+          if (f.v.evidence.against && hasAgainst(s, i, j, f.v.evidence.against)) continue;
+          if (!hasEvidence(s, i, j, f.v.evidence)) {
+            if (!f.v.evidence.unsure) continue;
+            unsure = f.v.evidence.unsure;
+          }
+        }
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
         // 語は残す行に、もう説明のかっこが付いている（「余震（あとから来る地震）」）→ 直したものとして当てない
@@ -829,8 +858,9 @@
         out.push({
           category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
           match: f.w, index: i, length: f.w.length,
-          reason: head + '「' + f.w + '」' + vocabReason(f.v),
-          example: (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + (f.v.named && hasNamed(s, i) ? f.v.named : f.v.example) + '。',
+          reason: head + '「' + f.w + '」' + (unsure ? unsure.reason : vocabReason(f.v)),
+          example: unsure ? '書き方の例: ' + unsure.example + '。' :
+            (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + (f.v.named && hasNamed(s, i) ? f.v.named : f.v.example) + '。',
           note: f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
         });
       }
