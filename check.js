@@ -216,6 +216,26 @@
   var KUDASAI_ALSO = { '確認': '確かめてください', '参加': '参加してください', '問い合わせ': '問い合わせてください', '問合せ': '問い合わせてください' };
   var KUDASAI_FIXED = '「〜てください」にする（例: ご確認ください → 見てください／お申し込みください → 申し込んでください）。';
 
+  // 表に無い「お＋漢字＋送りがな」は、連用形の最後の字から て形を作る（#225）
+  // い段で終わる語は五段として扱う（お知らせに出る「お〜ください」は、ほぼ五段）。
+  // 一段だと分かっている語と、行き→行って だけは別に持つ。最後の字がどれでもなければ作らない（固定の例に戻す）
+  var RENYOU_TE_ICHIDAN = ['降り', '下り', '借り', '起き', '浴び'];
+  var RENYOU_TE_END = [
+    [/[りちい]$/, 'って'], [/[びみに]$/, 'んで'], [/き$/, 'いて'], [/ぎ$/, 'いで'], [/し$/, 'して']
+  ];
+  function renyouTe(stem) {
+    if (!/^[一-龯々].*[ぁ-ゖ]$/.test(stem)) return null;
+    if (/行き$/.test(stem)) return stem.slice(0, -1) + 'って';
+    for (var i = 0; i < RENYOU_TE_ICHIDAN.length; i++) {
+      if (new RegExp(RENYOU_TE_ICHIDAN[i] + '$').test(stem)) return stem + 'て';
+    }
+    if (/[えけげせぜてでねべぺめれ]$/.test(stem)) return stem + 'て';
+    for (var j = 0; j < RENYOU_TE_END.length; j++) {
+      if (RENYOU_TE_END[j][0].test(stem)) return stem.slice(0, -1) + RENYOU_TE_END[j][1];
+    }
+    return null;
+  }
+
   function kudasaiExample(m) {
     var stem = m[2];
     var to = KUDASAI_WORDS[stem];
@@ -226,6 +246,7 @@
     }
     // 表に無い漢語だけの語（ご協力・お電話）は「〜してください」
     if (!to && /^[一-龯々]{2,}$/.test(stem)) to = stem + 'して';
+    if (!to && m[1] === 'お') to = renyouTe(stem);
     if (!to) return KUDASAI_FIXED;
     var also = KUDASAI_ALSO[stem] ? '／' + KUDASAI_ALSO[stem] : '';
     return '「〜てください」にする（例: ' + m[0] + ' → ' + to + 'ください' + also + '）。';
