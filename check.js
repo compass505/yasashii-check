@@ -631,6 +631,47 @@
   var SPLIT_RE = /(?:ので|けれども|けれど|ため|から|のに|が|て|んで|し)[、，,]/g;
   var SPLIT_MAX = 3;
 
+  // 文の中の丸かっこ（（…）・(…)）を見る。閉じたかっこだけを数える（#241）
+  // inner: かっこの中の字数（空白とかっこ自身は数えない。入れ子は外側のかっこで数える）
+  // sentences: かっこの中で「。！？」で終わる文の数（かっこの中の、ほかのかっこ「」の中は見ない）
+  // stops: かっこの中の文の終わりのうち、後ろにまだかっこの中の文が続く所（分けられる所）
+  var ROUND_OPEN = '（(';
+  var ROUND_CLOSE = '）)';
+  function parenParts(body) {
+    var inner = 0, sentences = 0, stops = [];
+    var stack = [];
+    var cur = null; // 外側の丸かっこ1つ分 { chars, ends:[], tail }
+    for (var i = 0; i < body.length; i++) {
+      var c = body.charAt(i);
+      var isOpen = OPEN_PAREN.indexOf(c) >= 0, isClose = CLOSE_PAREN.indexOf(c) >= 0;
+      if (isOpen) {
+        if (!stack.length && ROUND_OPEN.indexOf(c) >= 0) { cur = { chars: 0, ends: [], tail: false }; stack.push(c); continue; }
+        stack.push(c);
+      } else if (isClose && stack.length) {
+        stack.pop();
+        if (!stack.length && cur) {
+          if (ROUND_CLOSE.indexOf(c) >= 0) {
+            inner += cur.chars;
+            var k = cur.ends.length + (cur.tail ? 1 : 0);
+            if (cur.ends.length >= 1) sentences += k;
+            // 最後の文の終わりがかっこの閉じる直前なら、そこには印を付けない
+            stops = stops.concat(cur.tail ? cur.ends : cur.ends.slice(0, -1));
+          }
+          cur = null;
+          continue;
+        }
+      }
+      if (!cur || /\s/.test(c)) continue;
+      cur.chars++;
+      if (stack.length === 1 && END_MARK.indexOf(c) >= 0) {
+        if (END_MARK.indexOf(body.charAt(i + 1)) < 0) { cur.ends.push(i); cur.tail = false; }
+      } else if (stack.length >= 1) {
+        cur.tail = true;
+      }
+    }
+    return { inner: inner, sentences: sentences, stops: stops };
+  }
+
   function findLong(s) {
     var lead = s.length - s.replace(/^\s+/, '').length;
     var body = s.trim();
@@ -648,10 +689,22 @@
       ex += marks.map(function (k) { return '「' + k.match + '」'; }).join('') +
         'の後で分けられるかもしれません（文の中の印の所）。';
     }
+    // かっこの中の補足が長さの理由のときは、字数を分けて示す（#241）
+    var pr = parenParts(body);
+    var why = '';
+    if (pr.inner > 0) {
+      why = '（本文 ' + (n - pr.inner) + '字＋かっこの中 ' + pr.inner + '字）';
+      if (pr.sentences >= 2) {
+        pr.stops.forEach(function (k) { marks.push({ index: lead + k, length: 1, match: body.charAt(k) }); });
+        marks.sort(function (a, b) { return a.index - b.index; });
+        ex += 'かっこの中の文（' + pr.sentences + 'つ）は、かっこを外して本文のあとに別の文として書けます' +
+          (pr.stops.length ? '（かっこの中の印の所）' : '') + '。';
+      }
+    }
     return [{
       category: 'long', rule: 'long-sentence', item: '長すぎる文',
       match: n + '字', index: lead, length: body.length, noMark: true, marks: marks,
-      reason: 'この文は' + n + '字です。' + LONG_LIMIT + '字を超える文は、読む人が途中で分からなくなりやすいです。',
+      reason: 'この文は' + n + '字です' + why + '。' + LONG_LIMIT + '字を超える文は、読む人が途中で分からなくなりやすいです。',
       example: ex, note: '分けるときは、主語や条件が消えていないか確かめてください。',
       source: { title: SOURCE_GUIDE.title, url: SOURCE_GUIDE.url, section: '1文を短くする' }
     }];
