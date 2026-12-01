@@ -958,10 +958,28 @@
     if (!c || /[\s、。，．,.!?！？・：:；;「」（）()]/.test(c)) return false;
     return !/(?:^|[^ぁ-ん])[こそあど]$/.test(s.slice(Math.max(0, i - 3), i - 1));
   }
-  function findVocab(s) {
+  // 文の中で、語は残す行（keep）の語のすぐ後ろに説明のかっこが付いている所 → { 語の代表形: 最初の位置 }（#236）
+  function explainedIn(s) {
+    var at = {};
+    VOCAB_FORMS.forEach(function (f) {
+      if (!f.v.keep) return;
+      var from = 0, i;
+      while ((i = s.indexOf(f.w, from)) >= 0) {
+        from = i + 1;
+        var key = f.v.words[0];
+        if (hasExplain(s, i + f.w.length) && !(at[key] <= i)) at[key] = i;
+      }
+    });
+    return at;
+  }
+  // ctx: 文章の頭からたどる情報（checkText が渡す）。ctx.explained は前の文までに説明のかっこを付けた語、
+  // ctx.skipped には説明済みなので当てなかった語を入れる（#236）
+  function findVocab(s, ctx) {
     var out = [];
     var used = [];
     var seen = {};
+    var before = (ctx && ctx.explained) || {};
+    var here = explainedIn(s);
     VOCAB_FORMS.forEach(function (f) {
       var from = 0, i;
       while ((i = s.indexOf(f.w, from)) >= 0) {
@@ -992,6 +1010,11 @@
         used.push([i, j]);
         // 語は残す行に、もう説明のかっこが付いている（「余震（あとから来る地震）」）→ 直したものとして当てない
         if (f.v.keep && hasExplain(s, j)) continue;
+        // 前の文（または同じ文のもっと前）で、もう説明のかっこを付けた語 → 同じカードを出さない（#236）
+        if (f.v.keep && (before[f.v.words[0]] || here[f.v.words[0]] < i)) {
+          if (ctx && ctx.skipped && ctx.skipped.indexOf(f.w) < 0) ctx.skipped.push(f.w);
+          continue;
+        }
         // 同じ語は1つの文に1件だけ
         if (seen[f.v.words[0]]) continue;
         seen[f.v.words[0]] = true;
@@ -1016,18 +1039,25 @@
     return out;
   }
 
-  function checkSentence(s) {
+  function checkSentence(s, ctx) {
     var f = findKeigo(s).concat(findDates(s), findNegation(s));
     // ほかの項目と同じ範囲に重なる語は出さない（「ご確認ください」は敬語の1件だけ）
     var taken = f.map(function (x) { return [x.index, x.index + x.length]; });
-    f = f.concat(findVocab(s).filter(function (x) { return !overlaps(taken, x.index, x.index + x.length); }), findLong(s));
+    f = f.concat(findVocab(s, ctx).filter(function (x) { return !overlaps(taken, x.index, x.index + x.length); }), findLong(s));
     f.sort(function (a, b) { return a.index - b.index; });
     return f;
   }
 
+  // 文章の頭から順に見て、前の文で説明のかっこを付けた語は、あとの文で当てない（#236）。
+  // 当てなかった語は explained に入れて返す（画面で「前の文で説明済み」と軽く出す）
   function checkText(text) {
+    var explained = {};
     return splitSentences(text).map(function (sen) {
-      return { text: sen.text, start: sen.start, findings: checkSentence(sen.text) };
+      var ctx = { explained: explained, skipped: [] };
+      var findings = checkSentence(sen.text, ctx);
+      var here = explainedIn(sen.text);
+      Object.keys(here).forEach(function (k) { explained[k] = true; });
+      return { text: sen.text, start: sen.start, findings: findings, explained: ctx.skipped };
     });
   }
 

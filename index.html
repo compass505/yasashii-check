@@ -19,6 +19,7 @@
   button.sub { background: #fff; color: #2457a6; }
   .privacy { font-size: .85rem; color: #555; }
   .summary { margin: 0 0 12px; font-weight: bold; }
+  .prior { margin: 4px 0 0; font-size: 0.85em; color: #666; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px;
          background: #fff; border: 1px solid #dde1e6; border-radius: 6px; padding: 12px; margin-bottom: 10px; }
   .row.clean { grid-template-columns: 1fr; color: #555; }
@@ -148,6 +149,10 @@
       var row = el('div', 'row' + (s.findings.length ? '' : ' clean'));
       var sen = el('div', 'sentence');
       sen.innerHTML = highlight(s.text, s.findings);
+      // 前の文で説明のかっこを付けた語は、ここではカードを出さない（#236）
+      if (s.explained && s.explained.length) {
+        sen.appendChild(el('p', 'prior', '前の文で説明済み（' + s.explained.join('・') + '）'));
+      }
       row.appendChild(sen);
       if (s.findings.length) {
         var list = el('div', 'findings');
