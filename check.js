@@ -1037,11 +1037,23 @@
   function hasEvidenceWeak(s, ev) {
     return !!ev.sentence && ev.sentence.some(function (w) { return s.indexOf(w) >= 0; });
   }
-  // 語は残して説明を足す行（keep）で、語のすぐ後ろ（空白を挟まない）に説明のかっこが付いていれば、
-  // もう直したものとみなして当てない（#228）。中身が正しい説明かは見ない
+  // 言い換え表の語のすぐ後ろ（空白を挟まない）に説明のかっこが付いていれば、もう説明したものとみなして当てない。
+  // 初めは語は残して説明を足す行（keep）だけだった（#228）が、「避難所（にげるところ）」のように
+  // 言い換えを勧める語でも説明を足す書き方はふつうなので、すべての行に広げた（#261）。中身が正しい説明かは見ない
   // かっこの中の「。」では文を区切らなくなった（#237）ので、閉じかっこまでそろったものだけを説明とみなす
-  var EXPLAIN_PAREN = /^(?:（[^（）]+）|\([^()]+\)|＜[^＜＞]+＞|<[^<>]+>|〈[^〈〉]+〉|「[^「」]+」)/;
-  function hasExplain(s, j) { return EXPLAIN_PAREN.test(s.slice(j)); }
+  var EXPLAIN_PAREN = /^(?:（([^（）]+)）|\(([^()]+)\)|＜([^＜＞]+)＞|<([^<>]+)>|〈([^〈〉]+)〉|「([^「」]+)」)/;
+  // 数字の入った短い中身（「避難所（3か所）」「断水（12日まで）」「断水（12月3日〜5日）」）は数・日付の補足で、説明ではない（#261）。
+  // 「余震（あとから来る地震。1週間ほど続く）」のように文になっている説明は、数字があっても説明とみなす
+  function isNumberNote(inner) {
+    if (!/[0-9０-９]/.test(inner) || /[。．]/.test(inner)) return false;
+    return inner.replace(/[0-9０-９]/g, '').length <= 8;
+  }
+  function hasExplain(s, j) {
+    var m = EXPLAIN_PAREN.exec(s.slice(j));
+    if (!m) return false;
+    var inner = m.slice(1).filter(function (x) { return x !== undefined; })[0];
+    return !isNumberNote(inner);
+  }
   // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
   function hasNamed(s, i) {
     if (s.charAt(i - 1) !== 'の') return false;
@@ -1049,11 +1061,10 @@
     if (!c || /[\s、。，．,.!?！？・：:；;「」（）()]/.test(c)) return false;
     return !/(?:^|[^ぁ-ん])[こそあど]$/.test(s.slice(Math.max(0, i - 3), i - 1));
   }
-  // 文の中で、語は残す行（keep）の語のすぐ後ろに説明のかっこが付いている所 → { 語の代表形: 最初の位置 }（#236）
+  // 文の中で、言い換え表の語のすぐ後ろに説明のかっこが付いている所 → { 語の代表形: 最初の位置 }（#236 #261）
   function explainedIn(s) {
     var at = {};
     VOCAB_FORMS.forEach(function (f) {
-      if (!f.v.keep) return;
       var from = 0, i;
       while ((i = s.indexOf(f.w, from)) >= 0) {
         from = i + 1;
@@ -1099,10 +1110,10 @@
         }
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
-        // 語は残す行に、もう説明のかっこが付いている（「余震（あとから来る地震）」）→ 直したものとして当てない
-        if (f.v.keep && hasExplain(s, j)) continue;
-        // 前の文（または同じ文のもっと前）で、もう説明のかっこを付けた語 → 同じカードを出さない（#236）
-        if (f.v.keep && (before[f.v.words[0]] || here[f.v.words[0]] < i)) {
+        // もう説明のかっこが付いている（「余震（あとから来る地震）」「避難所（にげるところ）」）→ 直したものとして当てない（#228 #261）
+        if (hasExplain(s, j)) continue;
+        // 前の文（または同じ文のもっと前）で、もう説明のかっこを付けた語 → 同じカードを出さない（#236 #261）
+        if (before[f.v.words[0]] || here[f.v.words[0]] < i) {
           if (ctx && ctx.skipped && ctx.skipped.indexOf(f.w) < 0) ctx.skipped.push(f.w);
           continue;
         }
