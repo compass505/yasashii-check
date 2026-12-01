@@ -276,16 +276,45 @@
     return '「〜てください」にする（例: ' + m[0] + ' → ' + to + 'ください' + also + '）。';
   }
 
-  // 「ご〜になる」「お〜になる」の直し方の例（#226）。値は [言い切り, ます形の幹, できる形の幹]
+  // 「ご〜になる」「お〜になる」の直し方の例（#226, #264）。
+  // 決まった言い換えを持つ語。dict: 言い切り, ren: ます形の幹, pot: できる形の幹, te: て形, nai: ない形の幹, hyp: 「〜ば」の幹
   var NINARU_WORDS = {
-    '利用': ['使う', '使い', '使え'], '使用': ['使う', '使い', '使え'], '使い': ['使う', '使い', '使え'],
-    '覧': ['見る', '見', '見られ'], '越し': ['来る', '来', '来られ'], '入り': ['入る', '入り', '入れ'],
-    '求め': ['買う', '買い', '買え'], '買い求め': ['買う', '買い', '買え'], '帰り': ['帰る', '帰り', '帰れ'],
-    '持ち': ['持つ', '持ち', '持て'], '待ち': ['待つ', '待ち', '待て']
+    '利用': { dict: '使う', ren: '使い', pot: '使え', te: '使って', nai: '使わ', hyp: '使え' },
+    '使用': { dict: '使う', ren: '使い', pot: '使え', te: '使って', nai: '使わ', hyp: '使え' },
+    '覧': { dict: '見る', ren: '見', pot: '見られ', te: '見て', nai: '見', hyp: '見れ' },
+    '越し': { dict: '来る', ren: '来', pot: '来られ', te: '来て', nai: '来', hyp: '来れ' },
+    '求め': { dict: '買う', ren: '買い', pot: '買え', te: '買って', nai: '買わ', hyp: '買え' },
+    '買い求め': { dict: '買う', ren: '買い', pot: '買え', te: '買って', nai: '買わ', hyp: '買え' }
   };
   // 「ご迷惑になる」「お休みになります（休みです）」のように、「〜になる」がふつうの「なる」の語は当てない
   var NINARU_NOT = ['迷惑', '負担', '参考', '心配', '面倒', '世話', '無理', '不便', '厄介', '苦労', '休み', '楽しみ', '知らせ'];
   var NINARU_FIXED = '「〜ます」「〜できます」にする（例: ご利用になれます → 使えます／ご覧になります → 見ます）。';
+  // 「なる」の後ろの語尾。活用の字（ら・り・る・れ・っ）ごとに、続く語尾まで取る（#264）
+  var NINARU_MASU = 'ま(?:した(?:ら|か)?|せん(?:でした)?か?|すか?)';
+  var NINARU_TAIL = 'ら(?:なかった|ない)|り(?:' + NINARU_MASU + '|たい)|る|れ(?:' + NINARU_MASU + '|る|ない|なかった|ば)?|っ(?:てください|て|たら|た)';
+
+  // 五段の連用形（い段）の最後の字を、ほかの段へ移す
+  var GODAN_ROW = { 'い': 'わえう', 'き': 'かけく', 'ぎ': 'がげぐ', 'し': 'させす', 'ち': 'たてつ', 'に': 'なねぬ', 'び': 'ばべぶ', 'み': 'まめむ', 'り': 'られる' };
+
+  // 「お」の後ろの連用形から、動詞の形をそろえる。決まらない形は null（#264）
+  function ninaruVerb(prefix, stem) {
+    var w = NINARU_WORDS[stem];
+    if (w) return w;
+    if (/^[一-龯々]{2,}$/.test(stem)) {
+      return { dict: stem + 'する', ren: stem + 'し', pot: stem + 'でき', te: stem + 'して', nai: stem + 'し', hyp: stem + 'すれ' };
+    }
+    if (prefix !== 'お' || !/^[一-龯々].*[ぁ-ゖ]$/.test(stem)) return null;
+    var te = renyouTe(stem);
+    var last = stem.slice(-1), body = stem.slice(0, -1);
+    // え段で終わる語は一段と決まる。い段で一段の語（借り・降り）は、五段とも読めるので決めつけない
+    if (/[えけげせぜてでねべぺめれ]$/.test(stem)) return { dict: stem + 'る', ren: stem, pot: stem + 'られ', te: te, nai: stem, hyp: stem + 'れ' };
+    if (RENYOU_TE_ICHIDAN.some(function (x) { return new RegExp(x + '$').test(stem); })) {
+      return { dict: stem + 'る', ren: stem, pot: stem + 'られ', te: te, nai: stem, hyp: stem + 'れ', guess: true };
+    }
+    var row = GODAN_ROW[last];
+    if (!row) return { dict: null, ren: stem, pot: null, te: te, nai: null, hyp: null };
+    return { dict: body + row[2], ren: stem, pot: body + row[1], te: te, nai: body + row[0], hyp: body + row[1] };
+  }
 
   function ninaruOk(m) {
     var prefix = m[1], stem = m[2];
@@ -297,17 +326,26 @@
 
   function ninaruExample(m) {
     var stem = m[2], tail = m[3];
-    var w = NINARU_WORDS[stem];
-    if (!w && /^[一-龯々]{2,}$/.test(stem)) w = [stem + 'する', stem + 'し', stem + 'でき'];
-    if (!w && m[1] === 'お') w = [null, stem, null];
-    var to = null;
-    if (w) {
-      if (/^れ/.test(tail) && w[2]) to = w[2] + tail.slice(1);
-      else if (/^り/.test(tail)) to = w[1] + tail.slice(1);
-      else if (tail === 'る' && w[0]) to = w[0];
+    var v = ninaruVerb(m[1], stem);
+    if (!v) return NINARU_FIXED;
+    var c = tail.charAt(0), rest = tail.slice(1), to = null;
+    if (c === 'り' && v.ren) to = v.ren + rest;
+    else if (c === 'る' && v.dict) to = v.dict;
+    // 「〜になれば」は できる形でなく 仮定（〜すれば）。見れば・参加すれば・考えれば・読めば
+    else if (tail === 'れば') to = v.hyp ? v.hyp + 'ば' : null;
+    else if (c === 'れ' && v.pot) to = v.pot + rest;
+    else if (c === 'ら' && v.nai) to = v.nai + rest;
+    else if (c === 'っ' && v.te) {
+      // て・てください はて形のまま、た・たら はて形の最後を た／だ にする
+      if (/^て/.test(rest)) to = v.te + rest.slice(1);
+      else to = v.te.slice(0, -1) + (/で$/.test(v.te) ? 'だ' : 'た') + rest.slice(1);
     }
-    if (!to) return NINARU_FIXED;
-    return '「〜ます」「〜できます」にする（例: ' + m[0] + ' → ' + to + '）。';
+    // 一段か五段か決まらない語（お借り・お降り）は、語を使った決めつけない文にする
+    if (to && v.guess) {
+      return '「お」と「になる」を取って、「' + stem + '」を使った形にする（例の一つ: ' + m[0] + ' → ' + to + '）。';
+    }
+    if (!to) return '「' + m[1] + '」と「になる」を取って、「' + stem + '」を使った形にする。';
+    return '「' + m[1] + '」と「になる」を取って、ふつうの形にする（例: ' + m[0] + ' → ' + to + '）。';
   }
 
   var KEIGO_RULES = [
@@ -340,7 +378,7 @@
     {
       id: 'go-ninaru',
       item: '尊敬語（ご〜になる／お〜になる）',
-      re: new RegExp('([ごお])(' + STEM + ')(?<![てでをがはにの])にな(れ(?:ます|ません|る|ない)?|り(?:ます|ません)|る|っ)', 'g'),
+      re: new RegExp('([ごお])(' + STEM + ')(?<![てでをがはにの])にな(' + NINARU_TAIL + ')', 'g'),
       filter: ninaruOk,
       reason: '「ご〜になる」「お〜になる」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
       example: function (m) { return ninaruExample(m); },
