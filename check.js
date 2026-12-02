@@ -264,7 +264,7 @@
     '食べる': ichidanForms('食べ'), '書く': godanForms('書き'), '読む': godanForms('読み'), '出す': godanForms('出し'),
     '聞く': godanForms('聞き'), '待つ': godanForms('待ち'), '入る': godanForms('入り'), '受け取る': godanForms('受け取り'),
     '申し込む': godanForms('申し込み'), '知らせる': ichidanForms('知らせ'), '気をつける': ichidanForms('気をつけ'),
-    '届ける': ichidanForms('届け'),
+    '届ける': ichidanForms('届け'), '着る': ichidanForms('着'),
     // 「ご遠慮ください」「お控えください」は「〜しないでください」。「〜になる」の側では使わない
     'しない': { te: 'しないで', kudasaiOnly: true }
   };
@@ -284,7 +284,9 @@
     '控え': 'しない', '召し上がり': '食べる', '立ち寄り': '来る',
     '書き': '書く', '読み': '読む',
     '求め': '買う', '買い求め': '買う',
-    '見え': '来る', 'いで': '来る', '届け出': '届ける'
+    '見え': '来る', 'いで': '来る', '届け出': '届ける',
+    // 「お召しになる」は「着る」。「お召しください」の側では使わない（乗る・買う の意味もあるため。#277）
+    '召し': ['着る', 'ninaru']
   };
   // 表の語の動詞の形。side は 'kudasai' か 'ninaru'。表に無い・その側で使わない語は null
   function oWord(stem, side) {
@@ -330,8 +332,9 @@
   var HONORIFIC_LEFT = /召|いらっしゃ|おっしゃ|ご覧|なさ|お見え|おいで/;
 
   // 「お」の後ろの連用形から、動詞の形をそろえる。決まらない形は null（#264）
-  function ninaruVerb(prefix, stem) {
-    var w = oWord(stem, 'ninaru');
+  // useTable が false なら表を引かず、「お」と「になる」を取っただけの形を作る（#277）
+  function ninaruVerb(prefix, stem, useTable) {
+    var w = useTable === false ? null : oWord(stem, 'ninaru');
     if (w) return w;
     if (/^[一-龯々]{2,}$/.test(stem)) return suruForms(stem);
     if (prefix !== 'お' || !/^[一-龯々].*[ぁ-ゖ]$/.test(stem)) return null;
@@ -343,6 +346,24 @@
       return g;
     }
     return godanForms(stem);
+  }
+
+  // 動詞の形 v に、「なる」の後ろの語尾 tail を付けた形。作れなければ null
+  function ninaruForm(v, tail) {
+    if (!v) return null;
+    var c = tail.charAt(0), rest = tail.slice(1);
+    if (c === 'り' && v.ren) return v.ren + rest;
+    if (c === 'る' && v.dict) return v.dict;
+    // 「〜になれば」は できる形でなく 仮定（〜すれば）。見れば・参加すれば・考えれば・読めば
+    if (tail === 'れば') return v.hyp ? v.hyp + 'ば' : null;
+    if (c === 'れ' && v.pot) return v.pot + rest;
+    if (c === 'ら' && v.nai) return v.nai + rest;
+    if (c === 'っ' && v.te) {
+      // て・てください はて形のまま、た・たら はて形の最後を た／だ にする
+      if (/^て/.test(rest)) return v.te + rest.slice(1);
+      return v.te.slice(0, -1) + (/で$/.test(v.te) ? 'だ' : 'た') + rest.slice(1);
+    }
+    return null;
   }
 
   function ninaruOk(m) {
@@ -359,17 +380,16 @@
     var stem = m[2], tail = m[3];
     var v = ninaruVerb(m[1], stem);
     if (!v) return NINARU_FIXED;
-    var c = tail.charAt(0), rest = tail.slice(1), to = null;
-    if (c === 'り' && v.ren) to = v.ren + rest;
-    else if (c === 'る' && v.dict) to = v.dict;
-    // 「〜になれば」は できる形でなく 仮定（〜すれば）。見れば・参加すれば・考えれば・読めば
-    else if (tail === 'れば') to = v.hyp ? v.hyp + 'ば' : null;
-    else if (c === 'れ' && v.pot) to = v.pot + rest;
-    else if (c === 'ら' && v.nai) to = v.nai + rest;
-    else if (c === 'っ' && v.te) {
-      // て・てください はて形のまま、た・たら はて形の最後を た／だ にする
-      if (/^て/.test(rest)) to = v.te + rest.slice(1);
-      else to = v.te.slice(0, -1) + (/で$/.test(v.te) ? 'だ' : 'た') + rest.slice(1);
+    var to = ninaruForm(v, tail);
+    // 表で別の言葉に言い換える語（お見え → 来ます）は、「取って」と書かない（#277）
+    // 「お」と「になる」を取っただけの形が表の言い換えと違えば、取ると意味が変わるか尊敬語が残る
+    // 漢字2字以上の語（ご利用・ご来場）は、取っても「利用できます」と意味が同じなので、今どおり「取って」
+    if (oWord(stem, 'ninaru') && !/^[一-龯々]{2,}$/.test(stem)) {
+      var taken = ninaruForm(ninaruVerb(m[1], stem, false), tail);
+      if (taken !== to) {
+        if (!to) { to = v.ren + 'ます'; return '「' + m[1] + stem + 'になる」は、別の言葉に言い換える（例: ' + m[1] + stem + 'になります → ' + to + '）。'; }
+        return '「' + m[1] + stem + 'になる」は、別の言葉に言い換える（例: ' + m[0] + ' → ' + to + '）。';
+      }
     }
     // 取っただけでは尊敬語が残る語は、例を出さない（安全側。#274）
     if (to && HONORIFIC_LEFT.test(to)) return '「' + m[1] + '」と「になる」を取って、ふつうの言い方にする。';
