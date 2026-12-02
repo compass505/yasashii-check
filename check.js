@@ -1135,9 +1135,28 @@
   // 場所・施設の名前だけの中身（「避難所（中央小学校）」「避難所（市民会館）」）は説明ではない（#273 #275）
   var PLACE_ENDS = ['小学校', '中学校', '高校', '学校', '公民館', '会館', '図書館', '体育館', '集会所', 'センター',
     'ホール', '公園', '広場', '役所', '役場', '病院', '保育園', '幼稚園', '駅'];
+  // 名前かどうかは、場所の語の前の飾りで決める（#279）。飾りが漢字・カタカナ・数字だけ（「中央」「市民」「第一」）か、
+  // ひらがなだけで助詞や動詞の終わり方を含まない愛称（「ひまわり」「さくら」）なら名前。
+  // 漢字とひらがなが混じる飾り（「近くの」「市が開く」「みんなが集まる」）は、どんな所かの説明
+  function isNameModifier(mod) {
+    if (!mod) return false;
+    if (!/[ぁ-ゖ]/.test(mod)) return true;
+    if (!/^[ぁ-ゖー]+$/.test(mod)) return false;
+    return !/[のがをにでやと]/.test(mod) && !/[うくぐすつぬぶむるた]$/.test(mod);
+  }
+  function isPlacePart(part) {
+    if (!part || part.length > 15) return false;
+    return PLACE_ENDS.some(function (e) {
+      return part.slice(-e.length) === e && isNameModifier(part.slice(0, -e.length));
+    });
+  }
+  // 中身を「と」「や」「・」「、」で区切り、全部の部分が名前のときだけ名前（「中央小学校と市民会館」）。
+  // 「と」「や」は場所の語のすぐ後ろでだけ区切る（愛称の中の「と」「や」で切らない）
+  var PLACE_JOIN = new RegExp('(' + PLACE_ENDS.join('|') + ')[とや]', 'g');
   function isPlaceName(inner) {
-    if (/[。．、，,]/.test(inner) || inner.length > 15) return false;
-    return PLACE_ENDS.some(function (e) { return inner.length > e.length && inner.slice(-e.length) === e; });
+    if (/[。．]/.test(inner)) return false;
+    var parts = inner.replace(PLACE_JOIN, '$1\u0000').split(/[\u0000・、，,]/);
+    return parts.every(function (x) { return isPlacePart(x.trim()); });
   }
   // w: 言い換え表の語（読みがなを見分けるのに使う）
   function hasExplain(s, j, w) {
