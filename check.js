@@ -222,24 +222,6 @@
     return head + '（例: ' + fallbackWord + m[0] + ' → ' + fallbackWord + 'します）。';
   }
 
-  // 「ご〜ください」「お〜ください」の直し方の例を、当たった語から作る（#217）
-  // 学校・役所のお知らせによく出る語は、決まった言い換えを持つ。値は「ください」の前まで
-  var KUDASAI_WORDS = {
-    '持参': '持ってきて', '連絡': '連絡して', '記入': '書いて', '記載': '書いて', '提出': '出して',
-    '確認': '見て', '覧': '見て', '一読': '読んで',
-    '参加': '来て', '出席': '来て', '来場': '来て', '来校': '来て', '来庁': '来て',
-    '注意': '気をつけて', '利用': '使って', '使用': '使って', '遠慮': 'しないで',
-    '申し込み': '申し込んで', '申込み': '申し込んで', '申込': '申し込んで',
-    '問い合わせ': '聞いて', '問合せ': '聞いて',
-    '待ち': '待って', '越し': '来て', '持ち': '持ってきて', '知らせ': '知らせて',
-    '入り': '入って', '使い': '使って', '受け取り': '受け取って', '申し出': '言って',
-    '控え': 'しないで', '召し上がり': '食べて', '立ち寄り': '来て',
-    '書き': '書いて', '読み': '読んで'
-  };
-  // 決まった言い換えに、元の語に近い形を添える（例が一つの言い方だけに見えないように）
-  var KUDASAI_ALSO = { '確認': '確かめてください', '参加': '参加してください', '問い合わせ': '問い合わせてください', '問合せ': '問い合わせてください' };
-  var KUDASAI_FIXED = '「〜てください」にする（例: ご確認ください → 見てください／お申し込みください → 申し込んでください）。';
-
   // 表に無い「お＋漢字＋送りがな」は、連用形の最後の字から て形を作る（#225）
   // い段で終わる語は五段として扱う（お知らせに出る「お〜ください」は、ほぼ五段）。
   // 一段だと分かっている語と、行き→行って だけは別に持つ。最後の字がどれでもなければ作らない（固定の例に戻す）
@@ -260,9 +242,70 @@
     return null;
   }
 
+  // 五段の連用形（い段）の最後の字を、ほかの段へ移す
+  var GODAN_ROW = { 'い': 'わえう', 'き': 'かけく', 'ぎ': 'がげぐ', 'し': 'させす', 'ち': 'たてつ', 'に': 'なねぬ', 'び': 'ばべぶ', 'み': 'まめむ', 'り': 'られる' };
+
+  // 動詞の形をそろえて持つ。dict: 言い切り, ren: ます形の幹, pot: できる形の幹, te: て形, nai: ない形の幹, hyp: 「〜ば」の幹
+  function ichidanForms(ren) {
+    return { dict: ren + 'る', ren: ren, pot: ren + 'られ', te: ren + 'て', nai: ren, hyp: ren + 'れ' };
+  }
+  function godanForms(ren) {
+    var row = GODAN_ROW[ren.slice(-1)], body = ren.slice(0, -1), te = renyouTe(ren);
+    if (!row) return { dict: null, ren: ren, pot: null, te: te, nai: null, hyp: null };
+    return { dict: body + row[2], ren: ren, pot: body + row[1], te: te, nai: body + row[0], hyp: body + row[1] };
+  }
+  function suruForms(w) {
+    return { dict: w + 'する', ren: w + 'し', pot: w + 'でき', te: w + 'して', nai: w + 'し', hyp: w + 'すれ' };
+  }
+  var V = {
+    '使う': godanForms('使い'), '見る': ichidanForms('見'), '買う': godanForms('買い'), '言う': godanForms('言い'),
+    '来る': { dict: '来る', ren: '来', pot: '来られ', te: '来て', nai: '来', hyp: '来れ' },
+    '持ってくる': { dict: '持ってくる', ren: '持ってき', pot: '持ってこられ', te: '持ってきて', nai: '持ってこ', hyp: '持ってくれ' },
+    '食べる': ichidanForms('食べ'), '書く': godanForms('書き'), '読む': godanForms('読み'), '出す': godanForms('出し'),
+    '聞く': godanForms('聞き'), '待つ': godanForms('待ち'), '入る': godanForms('入り'), '受け取る': godanForms('受け取り'),
+    '申し込む': godanForms('申し込み'), '知らせる': ichidanForms('知らせ'), '気をつける': ichidanForms('気をつけ'),
+    '届ける': ichidanForms('届け'),
+    // 「ご遠慮ください」「お控えください」は「〜しないでください」。「〜になる」の側では使わない
+    'しない': { te: 'しないで', kudasaiOnly: true }
+  };
+
+  // 「お＋語」「ご＋語」の言い換えの表。「お〜ください」と「お〜になる」の両方が引く（#217, #226, #274）
+  // 値は V の動詞。[動詞, 'kudasai'] は「お〜ください」の側だけで使う（ご参加になれます は「参加できます」のままにする）
+  // 尊敬語の動詞（召し上がり）や、「お〜になる」の形で別の意味になる語（お見えになる＝来る）は、ここに入れる
+  var O_WORDS = {
+    '持参': '持ってくる', '連絡': suruForms('連絡'), '記入': '書く', '記載': '書く', '提出': '出す',
+    '確認': '見る', '覧': '見る', '一読': '読む',
+    '参加': ['来る', 'kudasai'], '出席': ['来る', 'kudasai'], '来場': '来る', '来校': '来る', '来庁': '来る',
+    '注意': '気をつける', '利用': '使う', '使用': '使う', '遠慮': 'しない',
+    '申し込み': '申し込む', '申込み': '申し込む', '申込': '申し込む',
+    '問い合わせ': '聞く', '問合せ': '聞く',
+    '待ち': '待つ', '越し': '来る', '持ち': ['持ってくる', 'kudasai'], '知らせ': '知らせる',
+    '入り': '入る', '使い': '使う', '受け取り': '受け取る', '申し出': '言う',
+    '控え': 'しない', '召し上がり': '食べる', '立ち寄り': '来る',
+    '書き': '書く', '読み': '読む',
+    '求め': '買う', '買い求め': '買う',
+    '見え': '来る', 'いで': '来る', '届け出': '届ける'
+  };
+  // 表の語の動詞の形。side は 'kudasai' か 'ninaru'。表に無い・その側で使わない語は null
+  function oWord(stem, side) {
+    if (!Object.prototype.hasOwnProperty.call(O_WORDS, stem)) return null;
+    var e = O_WORDS[stem], only = null;
+    if (Array.isArray(e)) { only = e[1]; e = e[0]; }
+    var v = typeof e === 'string' ? V[e] : e;
+    if (only && only !== side) return null;
+    if (v.kudasaiOnly && side !== 'kudasai') return null;
+    return v;
+  }
+
+  // 「ご〜ください」「お〜ください」の直し方の例を、当たった語から作る（#217）
+  // 決まった言い換えに、元の語に近い形を添える（例が一つの言い方だけに見えないように）
+  var KUDASAI_ALSO = { '確認': '確かめてください', '参加': '参加してください', '問い合わせ': '問い合わせてください', '問合せ': '問い合わせてください' };
+  var KUDASAI_FIXED = '「〜てください」にする（例: ご確認ください → 見てください／お申し込みください → 申し込んでください）。';
+
   function kudasaiExample(m) {
     var stem = m[2];
-    var to = KUDASAI_WORDS[stem];
+    var w = oWord(stem, 'kudasai');
+    var to = w ? w.te : null;
     if (!to) {
       for (var i = 0; i < ONEGAI_RENYOU.length; i++) {
         if (ONEGAI_RENYOU[i][0] === stem) { to = ONEGAI_RENYOU[i][1]; break; }
@@ -276,49 +319,37 @@
     return '「〜てください」にする（例: ' + m[0] + ' → ' + to + 'ください' + also + '）。';
   }
 
-  // 「ご〜になる」「お〜になる」の直し方の例（#226, #264）。
-  // 決まった言い換えを持つ語。dict: 言い切り, ren: ます形の幹, pot: できる形の幹, te: て形, nai: ない形の幹, hyp: 「〜ば」の幹
-  var NINARU_WORDS = {
-    '利用': { dict: '使う', ren: '使い', pot: '使え', te: '使って', nai: '使わ', hyp: '使え' },
-    '使用': { dict: '使う', ren: '使い', pot: '使え', te: '使って', nai: '使わ', hyp: '使え' },
-    '覧': { dict: '見る', ren: '見', pot: '見られ', te: '見て', nai: '見', hyp: '見れ' },
-    '越し': { dict: '来る', ren: '来', pot: '来られ', te: '来て', nai: '来', hyp: '来れ' },
-    '求め': { dict: '買う', ren: '買い', pot: '買え', te: '買って', nai: '買わ', hyp: '買え' },
-    '買い求め': { dict: '買う', ren: '買い', pot: '買え', te: '買って', nai: '買わ', hyp: '買え' }
-  };
+  // 「ご〜になる」「お〜になる」の直し方の例（#226, #264, #274）。表の語は O_WORDS から引く
   // 「ご迷惑になる」「お休みになります（休みです）」のように、「〜になる」がふつうの「なる」の語は当てない
   var NINARU_NOT = ['迷惑', '負担', '参考', '心配', '面倒', '世話', '無理', '不便', '厄介', '苦労', '休み', '楽しみ', '知らせ'];
   var NINARU_FIXED = '「〜ます」「〜できます」にする（例: ご利用になれます → 使えます／ご覧になります → 見ます）。';
   // 「なる」の後ろの語尾。活用の字（ら・り・る・れ・っ）ごとに、続く語尾まで取る（#264）
   var NINARU_MASU = 'ま(?:した(?:ら|か)?|せん(?:でした)?か?|すか?)';
   var NINARU_TAIL = 'ら(?:なかった|ない)|り(?:' + NINARU_MASU + '|たい)|る|れ(?:' + NINARU_MASU + '|る|ない|なかった|ば)?|っ(?:てください|て|たら|た)';
-
-  // 五段の連用形（い段）の最後の字を、ほかの段へ移す
-  var GODAN_ROW = { 'い': 'わえう', 'き': 'かけく', 'ぎ': 'がげぐ', 'し': 'させす', 'ち': 'たてつ', 'に': 'なねぬ', 'び': 'ばべぶ', 'み': 'まめむ', 'り': 'られる' };
+  // 「お」と「になる」を取っても、まだ尊敬語が残る例は出さない（お召しになる → 召します など。#274）
+  var HONORIFIC_LEFT = /召|いらっしゃ|おっしゃ|ご覧|なさ|お見え|おいで/;
 
   // 「お」の後ろの連用形から、動詞の形をそろえる。決まらない形は null（#264）
   function ninaruVerb(prefix, stem) {
-    var w = NINARU_WORDS[stem];
+    var w = oWord(stem, 'ninaru');
     if (w) return w;
-    if (/^[一-龯々]{2,}$/.test(stem)) {
-      return { dict: stem + 'する', ren: stem + 'し', pot: stem + 'でき', te: stem + 'して', nai: stem + 'し', hyp: stem + 'すれ' };
-    }
+    if (/^[一-龯々]{2,}$/.test(stem)) return suruForms(stem);
     if (prefix !== 'お' || !/^[一-龯々].*[ぁ-ゖ]$/.test(stem)) return null;
-    var te = renyouTe(stem);
-    var last = stem.slice(-1), body = stem.slice(0, -1);
     // え段で終わる語は一段と決まる。い段で一段の語（借り・降り）は、五段とも読めるので決めつけない
-    if (/[えけげせぜてでねべぺめれ]$/.test(stem)) return { dict: stem + 'る', ren: stem, pot: stem + 'られ', te: te, nai: stem, hyp: stem + 'れ' };
+    if (/[えけげせぜてでねべぺめれ]$/.test(stem)) return ichidanForms(stem);
     if (RENYOU_TE_ICHIDAN.some(function (x) { return new RegExp(x + '$').test(stem); })) {
-      return { dict: stem + 'る', ren: stem, pot: stem + 'られ', te: te, nai: stem, hyp: stem + 'れ', guess: true };
+      var g = ichidanForms(stem);
+      g.guess = true;
+      return g;
     }
-    var row = GODAN_ROW[last];
-    if (!row) return { dict: null, ren: stem, pot: null, te: te, nai: null, hyp: null };
-    return { dict: body + row[2], ren: stem, pot: body + row[1], te: te, nai: body + row[0], hyp: body + row[1] };
+    return godanForms(stem);
   }
 
   function ninaruOk(m) {
     var prefix = m[1], stem = m[2];
     if (NINARU_NOT.indexOf(stem) >= 0) return false;
+    // 表の語（申し出・届け出・いで）は、送りがなで終わらなくても当てる（#274）
+    if (oWord(stem, 'ninaru')) return true;
     // お は動詞の連用形（送りがなで終わる）だけ。「お正月になる」「お手本になる」は当てない
     if (prefix === 'お') return /^[一-龯々].*[ぁ-ゖ]$/.test(stem);
     return honorificStemOk(prefix, stem);
@@ -340,6 +371,8 @@
       if (/^て/.test(rest)) to = v.te + rest.slice(1);
       else to = v.te.slice(0, -1) + (/で$/.test(v.te) ? 'だ' : 'た') + rest.slice(1);
     }
+    // 取っただけでは尊敬語が残る語は、例を出さない（安全側。#274）
+    if (to && HONORIFIC_LEFT.test(to)) return '「' + m[1] + '」と「になる」を取って、ふつうの言い方にする。';
     // 一段か五段か決まらない語（お借り・お降り）は、語を使った決めつけない文にする
     if (to && v.guess) {
       return '「お」と「になる」を取って、「' + stem + '」を使った形にする（例の一つ: ' + m[0] + ' → ' + to + '）。';
@@ -378,7 +411,8 @@
     {
       id: 'go-ninaru',
       item: '尊敬語（ご〜になる／お〜になる）',
-      re: new RegExp('([ごお])(' + STEM + ')(?<![てでをがはにの])にな(' + NINARU_TAIL + ')', 'g'),
+      // 「おいでになる」の いで は、漢字で始まらないので別に取る（#274）
+      re: new RegExp('([ごお])((?:' + STEM + ')(?<![てでをがはにの])|いで)にな(' + NINARU_TAIL + ')', 'g'),
       filter: ninaruOk,
       reason: '「ご〜になる」「お〜になる」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
       example: function (m) { return ninaruExample(m); },
