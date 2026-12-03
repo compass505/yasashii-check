@@ -261,6 +261,7 @@
     '使う': godanForms('使い'), '見る': ichidanForms('見'), '買う': godanForms('買い'), '言う': godanForms('言い'),
     '来る': { dict: '来る', ren: '来', pot: '来られ', te: '来て', nai: '来', hyp: '来れ' },
     '持ってくる': { dict: '持ってくる', ren: '持ってき', pot: '持ってこられ', te: '持ってきて', nai: '持ってこ', hyp: '持ってくれ' },
+    '連れてくる': { dict: '連れてくる', ren: '連れてき', pot: '連れてこられ', te: '連れてきて', nai: '連れてこ', hyp: '連れてくれ' },
     '食べる': ichidanForms('食べ'), '書く': godanForms('書き'), '読む': godanForms('読み'), '出す': godanForms('出し'),
     '聞く': godanForms('聞き'), '待つ': godanForms('待ち'), '入る': godanForms('入り'), '受け取る': godanForms('受け取り'),
     '申し込む': godanForms('申し込み'), '知らせる': ichidanForms('知らせ'), '気をつける': ichidanForms('気をつけ'),
@@ -286,6 +287,7 @@
     '書き': '書く', '読み': '読む',
     '買い求め': '買う',
     '見え': '来る', 'いで': '来る', '届け出': '届ける',
+    '連れ': '連れてくる',
     // 意味が1つに決まらない語は { by: [[前の「〇〇を」の〇〇に合う形, 動詞], ...], hint: [候補の動詞] }（#283）
     // 同じ文で語のすぐ前の「〇〇を」で意味を決める。決まらなければ、候補を並べるだけの決めつけない文にする
     '召し': {
@@ -436,6 +438,61 @@
     return '「' + m[1] + '」と「になる」を取って、ふつうの形にする（例: ' + m[0] + ' → ' + to + '）。';
   }
 
+  // 「お〜のうえ」「お〜の方」「お〜の際」など、「お＋動詞の連用形＋の＋うえ・方・際・とき・ところ」（#288）
+  // 語を並べず形で受ける。動詞の形は「お〜になる」と同じ作り（O_WORDS → 連用形から戻す）で決める
+  // お は、表の語か、送りがなで終わる語（動詞の連用形）だけ（お茶の方・お弁当のうえ は当てない）
+  // ご は、表の語だけ。ただし「ご〜のうえ」は、漢字2字以上ならほぼ「〜して」なので当てる（ご了承のうえ）。「ご家族の方」は当てない
+  // 「お〜の」の形でも、ふつうの名詞として使う語は当てない（お知らせの方法・お祝いの際）
+  // 年寄り・手洗い・祭り・知り合い・釣り は、送りがなで終わっても名詞として定着した語（お年寄りの方・お手洗いの方）
+  // 昼休み・参り（お参り＝寺や神社に行くこと）・返し（お返し＝お礼の品）も名詞として使う（お昼休みのとき・お参りの方）
+  var NO_NOT = ['知らせ', '祝い', '願い', '楽しみ', '見舞い', '礼', '手伝い', '年寄り', '手洗い', '祭り', '知り合い', '釣り',
+    '昼休み', '参り', '返し'];
+  // 「お〜の」の形でだけ、ふつうの動詞に置き換える語（お住まいの方 → 住んでいる人。「住まう」はやさしくない）
+  var NO_VERB = { '住まい': godanForms('住み') };
+  // 「お〜ください」の表（ONEGAI_RENYOU）で「〜して」になる語は、「〜する」の形にする（お手続きの際 → 手続きするとき）
+  ONEGAI_RENYOU.forEach(function (r) {
+    if (/して$/.test(r[1]) && !NO_VERB[r[0]]) NO_VERB[r[0]] = suruForms(r[1].slice(0, -2));
+  });
+  // 「の方」で「〜ている人」にする動詞（その状態にある人を指す。持っている人・住んでいる人・待っている人）
+  var NO_TEIRU = ['持つ', '住む', '待つ', '勤める', '困る'];
+  function onoHito(v) {
+    if (!v.dict) return null;
+    if (NO_TEIRU.indexOf(v.dict) >= 0 && v.te) return v.te + 'いる人';
+    return v.dict + '人';
+  }
+  // 後ろの語ごとの、直し方の言い方と例の作り
+  var NO_TAIL = {
+    'うえ': { say: '「〜て」', form: function (v) { return v.te; } },
+    '上': { say: '「〜て」', form: function (v) { return v.te; } },
+    '方': { say: '「〜人」', form: onoHito },
+    'かた': { say: '「〜人」', form: onoHito },
+    '際': { say: '「〜とき」', form: function (v) { return v.dict && v.dict + 'とき'; } },
+    'とき': { say: '「〜とき」', form: function (v) { return v.dict && v.dict + 'とき'; } },
+    '時': { say: '「〜とき」', form: function (v) { return v.dict && v.dict + 'とき'; } },
+    'ところ': { say: '「〜ているところ」', form: function (v) { return v.te && v.te + 'いるところ'; } }
+  };
+  function onoOk(m) {
+    var prefix = m[1], stem = m[2], tail = m[3];
+    if (NO_NOT.indexOf(stem) >= 0) return false;
+    if (Object.prototype.hasOwnProperty.call(O_WORDS, stem)) return true;
+    if (prefix === 'ご') return (tail === 'うえ' || tail === '上') && /^[一-龯々]{2,}$/.test(stem);
+    return /^[一-龯々].*[ぁ-ゖ]$/.test(stem) && !!renyouTe(stem);
+  }
+  function onoExample(m, s) {
+    var stem = m[2], tail = NO_TAIL[m[3]], word = m[1] + stem + 'の' + m[3];
+    var amb = oWord(stem, 'ninaru', s, m.index);
+    // 意味が1つに決まらない語（お召し・お求め）は、候補を並べるだけにする（#283）
+    if (amb && amb.ambiguous) {
+      var forms = amb.ambiguous.map(function (x) { return tail.form(V[x]); }).filter(Boolean);
+      return '「' + word + '」は、何をするかをふつうの言葉で書く（例: ' + forms.join('・') + '）。';
+    }
+    var v = NO_VERB[stem] || ninaruVerb(m[1], stem, true, s, m.index);
+    var to = v && tail.form(v);
+    if (!to || HONORIFIC_LEFT.test(to)) return '「' + m[1] + '」を取って、' + tail.say + 'の形にする。';
+    if (v.guess) return tail.say + 'の形にする（例の一つ: ' + word + ' → ' + to + '）。';
+    return tail.say + 'の形にする（例: ' + word + ' → ' + to + '）。';
+  }
+
   var KEIGO_RULES = [
     {
       id: 'itashimasu',
@@ -471,6 +528,15 @@
       filter: ninaruOk,
       reason: '「ご〜になる」「お〜になる」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
       example: function (m, s) { return ninaruExample(m, s); },
+      source: '尊敬語・謙譲語を使わない'
+    },
+    {
+      id: 'o-no',
+      item: '尊敬語（お〜のうえ／お〜の方／お〜の際）',
+      re: new RegExp('([ごお])((?:' + STEM + ')(?<![てでをがはにの])|いで)の(うえ|上(?![一-龯々])|方(?![一-龯々])|かた(?!ち)|際|とき|時(?![一-龯々])|ところ)', 'g'),
+      filter: onoOk,
+      reason: '「お〜のうえ」「お〜の方」「お〜の際」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
+      example: function (m, s) { return onoExample(m, s); },
       source: '尊敬語・謙譲語を使わない'
     },
     {
