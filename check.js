@@ -1170,20 +1170,33 @@
   // 場所・施設の名前だけの中身（「避難所（中央小学校）」「避難所（市民会館）」）は説明ではない（#273 #275）
   var PLACE_ENDS = ['小学校', '中学校', '高校', '学校', '公民館', '会館', '図書館', '体育館', '集会所', 'センター',
     'ホール', '公園', '広場', '役所', '役場', '病院', '保育園', '幼稚園', '駅'];
-  // 名前かどうかは、場所の語の前の飾りで決める（#279）。飾りが漢字・カタカナ・数字だけ（「中央」「市民」「第一」）か、
-  // ひらがなだけで助詞や動詞の終わり方を含まない愛称（「ひまわり」「さくら」）なら名前。
-  // 漢字とひらがなが混じる飾り（「近くの」「市が開く」「みんなが集まる」）は、どんな所かの説明
+  // 名前かどうかは、場所の語のすぐ前（飾りの終わり）で決める（#279 #285）。既定は名前。
+  // 飾りの終わりが「どんな所か」を言う形のときだけ説明とする:
+  //   動詞の終わり方（「集まる」「開く」「入れる」「あつまる」「集まった」「開いた」）、
+  //   形容詞の終わり方（漢字＋い・な: 「大きな」「広い」「近い」）、
+  //   「〇〇の」で〇〇が場所の語で終わらない（「近くの」「いつもの」「地域の」。「南小学校の体育館」は名前）。
+  // 字の種類（ひらがなを含むか）では決めない。「みなと」「市立さくら」「さくら町」「ひばりが丘」は名前。
+  // 名前を説明とみなすと説明の無い語を見落とすので、迷う形（「みらい」「ひろい」など）は名前の側に倒す
+  function placeEndOf(part) {
+    var best = '';
+    PLACE_ENDS.forEach(function (e) {
+      if (e.length > best.length && part.slice(-e.length) === e) best = e;
+    });
+    return best;
+  }
   function isNameModifier(mod) {
     if (!mod) return false;
-    if (!/[ぁ-ゖ]/.test(mod)) return true;
-    if (!/^[ぁ-ゖー]+$/.test(mod)) return false;
-    return !/[のがをにでやと]/.test(mod) && !/[うくぐすつぬぶむるた]$/.test(mod);
+    if (/[うくぐすつぬぶむる]$/.test(mod)) return false;
+    // 「た」は「集まった」「開いた」「決めた」の形だけ。「ひなた」「きた」のような名前は名前のまま
+    if (/(?:[っん]|[一-龯々][ぁ-ゖ]?)た$/.test(mod)) return false;
+    if (/[一-龯々][ぁ-ゖ]?[いな]$/.test(mod)) return false;
+    if (/の$/.test(mod)) return !!placeEndOf(mod.slice(0, -1));
+    return true;
   }
   function isPlacePart(part) {
     if (!part || part.length > 15) return false;
-    return PLACE_ENDS.some(function (e) {
-      return part.slice(-e.length) === e && isNameModifier(part.slice(0, -e.length));
-    });
+    var e = placeEndOf(part);
+    return !!e && isNameModifier(part.slice(0, -e.length));
   }
   // 中身を「と」「や」「・」「、」で区切り、全部の部分が名前のときだけ名前（「中央小学校と市民会館」）。
   // 「と」「や」は場所の語のすぐ後ろでだけ区切る（愛称の中の「と」「や」で切らない）
