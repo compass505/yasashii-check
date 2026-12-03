@@ -264,7 +264,8 @@
     '食べる': ichidanForms('食べ'), '書く': godanForms('書き'), '読む': godanForms('読み'), '出す': godanForms('出し'),
     '聞く': godanForms('聞き'), '待つ': godanForms('待ち'), '入る': godanForms('入り'), '受け取る': godanForms('受け取り'),
     '申し込む': godanForms('申し込み'), '知らせる': ichidanForms('知らせ'), '気をつける': ichidanForms('気をつけ'),
-    '届ける': ichidanForms('届け'), '着る': ichidanForms('着'),
+    '届ける': ichidanForms('届け'), '着る': ichidanForms('着'), '乗る': godanForms('乗り'),
+    'ひく': godanForms('ひき'), '求める': ichidanForms('求め'),
     // 「ご遠慮ください」「お控えください」は「〜しないでください」。「〜になる」の側では使わない
     'しない': { te: 'しないで', kudasaiOnly: true }
   };
@@ -283,15 +284,38 @@
     '入り': '入る', '使い': '使う', '受け取り': '受け取る', '申し出': '言う',
     '控え': 'しない', '召し上がり': '食べる', '立ち寄り': '来る',
     '書き': '書く', '読み': '読む',
-    '求め': '買う', '買い求め': '買う',
+    '買い求め': '買う',
     '見え': '来る', 'いで': '来る', '届け出': '届ける',
-    // 「お召しになる」は「着る」。「お召しください」の側では使わない（乗る・買う の意味もあるため。#277）
-    '召し': ['着る', 'ninaru']
+    // 意味が1つに決まらない語は { by: [[前の「〇〇を」の〇〇に合う形, 動詞], ...], hint: [候補の動詞] }（#283）
+    // 同じ文で語のすぐ前の「〇〇を」で意味を決める。決まらなければ、候補を並べるだけの決めつけない文にする
+    '召し': {
+      by: [[/服|制服|着物|はかま|袴|スーツ|上着|コート|和服|浴衣|ゆかた|セーター|ジャケット|帽子|体操着|運動着/, '着る'],
+        [/風邪|かぜ/, 'ひく'], [/車|タクシー|電車|バス|列車|新幹線|船|飛行機/, '乗る']],
+      hint: ['着る', '乗る']
+    },
+    '求め': {
+      by: [[/チケット|券|品|商品|弁当|本|グッズ|切符|パンフレット|冊子/, '買う'],
+        [/意見|声|考え|協力|理解|説明|回答|返事|助言|相談/, '求める']],
+      hint: ['買う', '求める']
+    }
   };
+  // 語の前の「〇〇を」の〇〇（同じ文・同じ句の中だけ）。無ければ null（#283）
+  function objectBefore(s, at) {
+    if (typeof s !== 'string' || typeof at !== 'number') return null;
+    var m = s.slice(0, at).match(/([^、。！？!?\sはがにでともへや「」]+)を(?:どうぞ|ぜひ)?$/);
+    return m ? m[1] : null;
+  }
   // 表の語の動詞の形。side は 'kudasai' か 'ninaru'。表に無い・その側で使わない語は null
-  function oWord(stem, side) {
+  // 意味が1つに決まらない語は、s（文）と at（語の位置）から前の「〇〇を」で決める。決まらなければ { ambiguous: 候補の動詞 }（#283）
+  function oWord(stem, side, s, at) {
     if (!Object.prototype.hasOwnProperty.call(O_WORDS, stem)) return null;
     var e = O_WORDS[stem], only = null;
+    if (e.by) {
+      var obj = objectBefore(s, at), hit = null;
+      if (obj) e.by.some(function (b) { if (b[0].test(obj)) { hit = b[1]; return true; } return false; });
+      if (!hit) return { ambiguous: e.hint };
+      e = hit;
+    }
     if (Array.isArray(e)) { only = e[1]; e = e[0]; }
     var v = typeof e === 'string' ? V[e] : e;
     if (only && only !== side) return null;
@@ -304,9 +328,13 @@
   var KUDASAI_ALSO = { '確認': '確かめてください', '参加': '参加してください', '問い合わせ': '問い合わせてください', '問合せ': '問い合わせてください' };
   var KUDASAI_FIXED = '「〜てください」にする（例: ご確認ください → 見てください／お申し込みください → 申し込んでください）。';
 
-  function kudasaiExample(m) {
+  function kudasaiExample(m, s) {
     var stem = m[2];
-    var w = oWord(stem, 'kudasai');
+    var w = oWord(stem, 'kudasai', s, m.index);
+    if (w && w.ambiguous) {
+      return '「' + m[1] + stem + '」は、何をしてほしいかをふつうの言葉で書く（例: ' +
+        w.ambiguous.map(function (x) { return V[x].te + 'ください'; }).join('・') + '）。';
+    }
     var to = w ? w.te : null;
     if (!to) {
       for (var i = 0; i < ONEGAI_RENYOU.length; i++) {
@@ -333,8 +361,8 @@
 
   // 「お」の後ろの連用形から、動詞の形をそろえる。決まらない形は null（#264）
   // useTable が false なら表を引かず、「お」と「になる」を取っただけの形を作る（#277）
-  function ninaruVerb(prefix, stem, useTable) {
-    var w = useTable === false ? null : oWord(stem, 'ninaru');
+  function ninaruVerb(prefix, stem, useTable, s, at) {
+    var w = useTable === false ? null : oWord(stem, 'ninaru', s, at);
     if (w) return w;
     if (/^[一-龯々]{2,}$/.test(stem)) return suruForms(stem);
     if (prefix !== 'お' || !/^[一-龯々].*[ぁ-ゖ]$/.test(stem)) return null;
@@ -376,15 +404,22 @@
     return honorificStemOk(prefix, stem);
   }
 
-  function ninaruExample(m) {
+  function ninaruExample(m, s) {
     var stem = m[2], tail = m[3];
-    var v = ninaruVerb(m[1], stem);
+    var amb = oWord(stem, 'ninaru', s, m.index);
+    // 意味が1つに決まらない語（お召し・お求め）は、候補を並べるだけにする（#283）
+    if (amb && amb.ambiguous) {
+      var forms = amb.ambiguous.map(function (x) { return ninaruForm(V[x], tail); }).filter(Boolean);
+      if (!forms.length) forms = amb.ambiguous.map(function (x) { return V[x].ren + 'ます'; });
+      return '「' + m[1] + stem + 'になる」は、何をするかをふつうの言葉で書く（例: ' + forms.join('・') + '）。';
+    }
+    var v = ninaruVerb(m[1], stem, true, s, m.index);
     if (!v) return NINARU_FIXED;
     var to = ninaruForm(v, tail);
     // 表で別の言葉に言い換える語（お見え → 来ます）は、「取って」と書かない（#277）
     // 「お」と「になる」を取っただけの形が表の言い換えと違えば、取ると意味が変わるか尊敬語が残る
     // 漢字2字以上の語（ご利用・ご来場）は、取っても「利用できます」と意味が同じなので、今どおり「取って」
-    if (oWord(stem, 'ninaru') && !/^[一-龯々]{2,}$/.test(stem)) {
+    if (oWord(stem, 'ninaru', s, m.index) && !/^[一-龯々]{2,}$/.test(stem)) {
       var taken = ninaruForm(ninaruVerb(m[1], stem, false), tail);
       if (taken !== to) {
         if (!to) { to = v.ren + 'ます'; return '「' + m[1] + stem + 'になる」は、別の言葉に言い換える（例: ' + m[1] + stem + 'になります → ' + to + '）。'; }
@@ -416,7 +451,7 @@
       re: new RegExp('([ごお])(' + STEM + ')(?<![てでをがはにの])ください', 'g'),
       filter: function (m) { return honorificStemOk(m[1], m[2]); },
       reason: '「ご〜ください」「お〜ください」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
-      example: function (m) { return kudasaiExample(m); },
+      example: function (m, s) { return kudasaiExample(m, s); },
       source: '尊敬語・謙譲語を使わない'
     },
     {
@@ -435,7 +470,7 @@
       re: new RegExp('([ごお])((?:' + STEM + ')(?<![てでをがはにの])|いで)にな(' + NINARU_TAIL + ')', 'g'),
       filter: ninaruOk,
       reason: '「ご〜になる」「お〜になる」は尊敬語の形です。ガイドラインでは尊敬語・謙譲語を使わないよう勧めています。',
-      example: function (m) { return ninaruExample(m); },
+      example: function (m, s) { return ninaruExample(m, s); },
       source: '尊敬語・謙譲語を使わない'
     },
     {
