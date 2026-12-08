@@ -1100,7 +1100,7 @@
     ['給食', 'kango', '学校が用意するごはん', 'osaka', 'p.10'],
     // 防災
     ['避難', 'kango', 'にげる', 'osaka', 'p.1'],
-    ['避難所', 'kango', 'にげるところ（家のかわりに住むところ）', 'osaka', 'p.1'],
+    ['避難所', 'kango', 'にげるところ（家のかわりに住むところ）', 'osaka', 'p.1', { place: true }],
     ['余震', 'kango', '語は残して説明を足す（例: 余震（あとからくる地震））', 'guide', 'p.10', { keep: true }],
     ['断水', 'kango', '水がでない', 'osaka', 'p.1'],
     ['停電', 'kango', '電気がつかない', 'osaka', 'p.1'],
@@ -1112,7 +1112,7 @@
     ['緊急', 'kango', 'すぐに', 'osaka', 'p.1'],
     ['緊急地震速報', 'kango', '語は残して説明を足す（例: 緊急地震速報＜地震のお知らせ＞。声で伝えるときは「地震が来ます」）', 'jmaEew', 'p.25', { keep: true }],
     ['身の安全を確保', 'kango', '自分の体を守る（例: 身の安全を確保してください → 自分の体を守ってください）', 'fukuoka', 'p.27', { phrase: true }],
-    ['高台', 'kango', '高いところ', 'osaka', 'p.2'],
+    ['高台', 'kango', '高いところ', 'osaka', 'p.2', { place: true }],
     ['津波', 'kango', '地震のあとに海の水がたくさんくる', 'osaka', 'p.2'],
     ['土砂災害', 'kango', '山から石や砂が落ちてくる', 'fukuoka', 'p.26'],
     // カタカナ語
@@ -1172,7 +1172,7 @@
     var src = VS[r[3]];
     var o = r[5] || {};
     return { words: r[0].split('|'), kind: r[1], example: r[2], evidence: o.evidence || null,
-      keep: !!o.keep, phrase: !!o.phrase, named: o.named || null,
+      keep: !!o.keep, phrase: !!o.phrase, named: o.named || null, place: !!o.place,
       source: { title: src.title, url: src.url, section: r[4] + '（言い換えの例）' } };
   });
   // 長い語から先に当てる（「避難所」を「避難」より先に）
@@ -1272,12 +1272,48 @@
     var parts = inner.replace(PLACE_JOIN, '$1\u0000').split(/[\u0000・、，,]/);
     return parts.every(function (x) { return isPlacePart(x.trim()); });
   }
-  // w: 言い換え表の語（読みがなを見分けるのに使う）
-  function hasExplain(s, j, w) {
+  // 場所の種類を言う語（表で place の印がある「避難所」「高台」）のかっこは、名前か説明かを飾りの字では分けない（#293）。
+  // 「避難所（近くの小学校）」も「避難所（森の公園）」も「どこか」を言うだけで、避難所の意味は言わない。
+  // 意味を言うかっこには「何をする所か・どんな所か」を言う述語があるので、それがあるときだけ説明とみなす:
+  //   漢字＋送りがなの動詞（「集まる」「開く」「入れる」「集まった」）・形容詞（「近い」「広い」「安全な」「大きな」）、
+  //   助詞の後ろのひらがなの動詞（「みんなであつまる」。「ひかる幼稚園」「あゆむ保育園」は助詞が無いので名前の側）、
+  //   「ところ」「所」「場所」「ため」で終わる中身（「にげるところ」「とまる所」）、「。」を含む文の中身。
+  // 説明が無いのに黙るほうが、カードが1枚余るより重い（#285）ので、迷う形はカードを出す側に倒す
+  var PARTICLES = /(?:が|を|に|で|へ|から|と)/;
+  function isVerbEnd(r) { return /[うくぐすつぬぶむる]$/.test(r); }
+  function hasPredicate(inner) {
+    if (/[。．]/.test(inner)) return true;
+    if (/(?:ところ|[ぁ-ゖ](?:場所|所)|ため)$/.test(inner)) return true;
+    var re = /[ぁ-ゖ]+/g, m;
+    while ((m = re.exec(inner))) {
+      var r = m[0];
+      var prev = inner.charAt(m.index - 1);
+      if (/[一-龯々]/.test(prev) && r.indexOf('の') < 0) {
+        // 漢字＋送りがな。「た」は「集まった」「開いた」「決めた」の形だけ（「北ひなた」は名前）
+        if (isVerbEnd(r)) return true;
+        if (/(?:[っん].*|^[ぁ-ゖ]?)た$/.test(r)) return true;
+        if (r.length <= 3 && /[いな]$/.test(r)) return true;
+      }
+      // ひらがなだけの動詞は、前に助詞があるときだけ（「みんなであつまる」「みんなであつまった」）
+      var k = r.search(PARTICLES);
+      while (k >= 0) {
+        var pm = PARTICLES.exec(r.slice(k));
+        var rest = r.slice(k + pm[0].length);
+        if (k > 0 && rest.length >= 2 && (isVerbEnd(rest) || /た$/.test(rest))) return true;
+        var n = r.slice(k + 1).search(PARTICLES);
+        k = n < 0 ? -1 : k + 1 + n;
+      }
+    }
+    return false;
+  }
+  // v: 言い換え表の行、w: その語（読みがなを見分けるのに使う）
+  function hasExplain(s, j, v, w) {
     var m = EXPLAIN_PAREN.exec(s.slice(j));
     if (!m) return false;
     var inner = m.slice(1).filter(function (x) { return x !== undefined; })[0].trim();
-    return !isNumberNote(inner) && !isReading(inner, w) && !isPlaceName(inner);
+    if (isNumberNote(inner) || isReading(inner, w)) return false;
+    if (v.place) return hasPredicate(inner);
+    return !isPlaceName(inner);
   }
   // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
   function hasNamed(s, i) {
@@ -1294,7 +1330,7 @@
       while ((i = s.indexOf(f.w, from)) >= 0) {
         from = i + 1;
         var key = f.v.words[0];
-        if (hasExplain(s, i + f.w.length, f.w) && !(at[key] <= i)) at[key] = i;
+        if (hasExplain(s, i + f.w.length, f.v, f.w) && !(at[key] <= i)) at[key] = i;
       }
     });
     return at;
@@ -1336,7 +1372,7 @@
         if (overlaps(used, i, j)) continue;
         used.push([i, j]);
         // もう説明のかっこが付いている（「余震（あとから来る地震）」「避難所（にげるところ）」）→ 直したものとして当てない（#228 #261）
-        if (hasExplain(s, j, f.w)) continue;
+        if (hasExplain(s, j, f.v, f.w)) continue;
         // 前の文（または同じ文のもっと前）で、もう説明のかっこを付けた語 → 同じカードを出さない（#236 #261）
         if (before[f.v.words[0]] || here[f.v.words[0]] < i) {
           if (ctx && ctx.skipped && ctx.skipped.indexOf(f.w) < 0) ctx.skipped.push(f.w);
