@@ -1336,6 +1336,28 @@
     if (v.place) return hasPredicate(inner);
     return !isPlaceName(inner);
   }
+  // 場所の種類を言う語（place）のすぐ後ろのかっこが、数・読みがなではなく、説明でもない（述語が無い）とき、
+  // その中身（「ひかり小学校」「みどりの丘」）を返す。名前として読んだことと、名前を残して説明を足す形をカードで言う（#298）
+  function placeNameIn(s, j, v, w) {
+    if (!v.place) return null;
+    var m = EXPLAIN_PAREN.exec(s.slice(j));
+    if (!m) return null;
+    var inner = m.slice(1).filter(function (x) { return x !== undefined; })[0].trim();
+    if (isNumberNote(inner) || isReading(inner, w) || hasPredicate(inner)) return null;
+    return inner;
+  }
+  var PLACE_NAME_NOTE = '説明の言葉は例です。かっこの中の名前（行き先）は消さずに残してください。';
+  // 名前のかっこが付いた place の語のカードの文（#298）
+  // whole: 前後の漢字まで伸ばした語（「指定避難所」）。例ではこれを使い、語を削らない
+  function placeNameCard(w, v, inner, whole) {
+    var explain = v.example.split(/[（(]/)[0];
+    return {
+      reason: 'のあとのかっこの中（' + inner + '）は、場所の名前として読みました。名前は消さずに残し、「' + w +
+        '」がどんな所かの説明を足してください。説明と読むのは、かっこの中に「にげるところ」「安全な建物」のように、' +
+        '何をする所か・どんな所かを言う言葉があるときです。',
+      example: '書き方の例: ' + whole + '（' + explain + '）は、' + inner + 'です。'
+    };
+  }
   // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
   function hasNamed(s, i) {
     if (s.charAt(i - 1) !== 'の') return false;
@@ -1410,13 +1432,15 @@
           while (b < s.length && charKind(s.charAt(b)) === 'k') b++;
         }
         var head = (a < i || b > j) ? '「' + s.slice(a, b) + '」の中の' : '';
+        var pn = unsure ? null : placeNameIn(s, j, f.v, f.w);
+        var pc = pn && placeNameCard(f.w, f.v, pn, s.slice(a, b));
         out.push({
           category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
           match: f.w, index: i, length: f.w.length,
-          reason: head + '「' + f.w + '」' + (unsure ? unsure.reason : vocabReason(f.v)),
-          example: unsure ? '書き方の例: ' + unsure.example + '。' :
+          reason: head + '「' + f.w + '」' + (unsure ? unsure.reason : pc ? pc.reason : vocabReason(f.v)),
+          example: unsure ? '書き方の例: ' + unsure.example + '。' : pc ? pc.example :
             (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + (f.v.named && hasNamed(s, i) ? f.v.named : f.v.example) + '。',
-          note: f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
+          note: pc ? PLACE_NAME_NOTE : f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
         });
       }
     });
