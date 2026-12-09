@@ -441,12 +441,24 @@
   // 「お〜のうえ」「お〜の方」「お〜の際」など、「お＋動詞の連用形＋の＋うえ・方・際・とき・ところ」（#288）
   // 語を並べず形で受ける。動詞の形は「お〜になる」と同じ作り（O_WORDS → 連用形から戻す）で決める
   // お は、表の語か、送りがなで終わる語（動詞の連用形）だけ（お茶の方・お弁当のうえ は当てない）
-  // ご は、表の語だけ。ただし「ご〜のうえ」は、漢字2字以上ならほぼ「〜して」なので当てる（ご了承のうえ）。「ご家族の方」は当てない
+  // ご は、漢字2字以上なら当てるのを既定にする（#295。判断の向きは #249: 見逃しの害の方が大きい）
+  //   「ご＋漢語＋の＋うえ・方・かた・際・とき・時」は、ほぼ「〜して」「〜する人」「〜するとき」と言い換えられる（ご了承のうえ・ご希望の方・ご予約の際）
+  //   当てないのは、人・間柄・状態を指す漢語だけ（GO_NO_NOT。ご家族の方・ご高齢の方・ご担当の方）
+  //   「ご〜のところ」は、表の語だけ（ご多忙のところ は状態で、「〜する」にできない）
   // 「お〜の」の形でも、ふつうの名詞として使う語は当てない（お知らせの方法・お祝いの際）
   // 年寄り・手洗い・祭り・知り合い・釣り は、送りがなで終わっても名詞として定着した語（お年寄りの方・お手洗いの方）
   // 昼休み・参り（お参り＝寺や神社に行くこと）・返し（お返し＝お礼の品）も名詞として使う（お昼休みのとき・お参りの方）
   var NO_NOT = ['知らせ', '祝い', '願い', '楽しみ', '見舞い', '礼', '手伝い', '年寄り', '手洗い', '祭り', '知り合い', '釣り',
     '昼休み', '参り', '返し'];
+  // 「ご〜の方」などで当てない漢語: 人・間柄・状態を指す名詞（「〜する人」にできず、直す例が作れない）
+  var GO_NO_NOT = ['家族', '高齢', '年配', '近所', '両親', '兄弟', '親族', '遺族', '本人', '友人', '夫婦', '親戚', '担当',
+    '自身', '夫妻', '一家', '親子', '子息', '令嬢', '主人',
+    // 場所・人を指す名詞（ご家庭の方で・ご自宅の方に の「方（ほう）」は向き。ご来賓の方 は人。#307 の指摘）
+    '家庭', '自宅', '実家', '住所', '来賓', '父兄', '婦人', '親類', '知人', '同僚', '病人', '令息', '先祖', '親御'];
+  // 語の終わりで場所・人と分かる名詞も当てない（ご勤務先の方・ご参加者の方・ご友人宅の方・ご当家の方・ご役員の方）
+  var GO_NO_NOT_END = /(?:先|者|宅|家|人|員)$/;
+  // 「する」が付かない漢語は、「〜の人」「〜のとき」にする（ご不在の際 → 不在のとき。ご病気の方 → 病気の人）
+  var GO_NO_NOSURU = ['不在', '病気', '妊娠中', '在住', '在学', '在勤', '出身', '在籍', '留守', '不明'];
   // 「お〜の」の形でだけ、ふつうの動詞に置き換える語（お住まいの方 → 住んでいる人。「住まう」はやさしくない）
   var NO_VERB = { '住まい': godanForms('住み') };
   // 「お〜ください」の表（ONEGAI_RENYOU）で「〜して」になる語は、「〜する」の形にする（お手続きの際 → 手続きするとき）
@@ -475,8 +487,16 @@
     var prefix = m[1], stem = m[2], tail = m[3];
     if (NO_NOT.indexOf(stem) >= 0) return false;
     if (Object.prototype.hasOwnProperty.call(O_WORDS, stem)) return true;
-    if (prefix === 'ご') return (tail === 'うえ' || tail === '上') && /^[一-龯々]{2,}$/.test(stem);
+    if (prefix === 'ご') {
+      return tail !== 'ところ' && GO_NO_NOT.indexOf(stem) < 0 && !GO_NO_NOT_END.test(stem) && /^[一-龯々]{2,}$/.test(stem);
+    }
     return /^[一-龯々].*[ぁ-ゖ]$/.test(stem) && !!renyouTe(stem);
+  }
+  // 「ご〜の方」などで、表に無い漢語をそのまま「〜する」にした例（ご欠席の方 → 欠席する人）か
+  function onoKeepsKango(f) {
+    if (f.rule !== 'o-no') return false;
+    var m = /^ご([一-龯々]{2,})の/.exec(f.match);
+    return !!m && !Object.prototype.hasOwnProperty.call(O_WORDS, m[1]);
   }
   function onoExample(m, s) {
     var stem = m[2], tail = NO_TAIL[m[3]], word = m[1] + stem + 'の' + m[3];
@@ -486,7 +506,8 @@
       var forms = amb.ambiguous.map(function (x) { return tail.form(V[x]); }).filter(Boolean);
       return '「' + word + '」は、何をするかをふつうの言葉で書く（例: ' + forms.join('・') + '）。';
     }
-    var v = NO_VERB[stem] || ninaruVerb(m[1], stem, true, s, m.index);
+    var v = NO_VERB[stem] || (m[1] === 'ご' && GO_NO_NOSURU.indexOf(stem) >= 0 && { dict: stem + 'の' }) ||
+      ninaruVerb(m[1], stem, true, s, m.index);
     var to = v && tail.form(v);
     if (!to || HONORIFIC_LEFT.test(to)) return '「' + m[1] + '」を取って、' + tail.say + 'の形にする。';
     if (v.guess) return tail.say + 'の形にする（例の一つ: ' + word + ' → ' + to + '）。';
@@ -1405,7 +1426,9 @@
   function checkSentence(s, ctx) {
     var f = findKeigo(s).concat(findDates(s), findNegation(s));
     // ほかの項目と同じ範囲に重なる語は出さない（「ご確認ください」は敬語の1件だけ）
-    var taken = f.map(function (x) { return [x.index, x.index + x.length]; });
+    // ただし「ご＋表に無い漢語＋の方・際」は、例が「欠席する人」のように漢語を残すので、語の方も出す（#295。ご欠席の方）
+    var taken = f.filter(function (x) { return !onoKeepsKango(x); })
+      .map(function (x) { return [x.index, x.index + x.length]; });
     f = f.concat(findVocab(s, ctx).filter(function (x) { return !overlaps(taken, x.index, x.index + x.length); }), findLong(s));
     f.sort(function (a, b) { return a.index - b.index; });
     return f;
