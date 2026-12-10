@@ -443,7 +443,9 @@
   // お は、表の語か、送りがなで終わる語（動詞の連用形）だけ（お茶の方・お弁当のうえ は当てない）
   // ご は、漢字2字以上なら当てるのを既定にする（#295。判断の向きは #249: 見逃しの害の方が大きい）
   //   「ご＋漢語＋の＋うえ・方・かた・際・とき・時」は、ほぼ「〜して」「〜する人」「〜するとき」と言い換えられる（ご了承のうえ・ご希望の方・ご予約の際）
-  //   当てないのは、人・間柄・状態を指す漢語だけ（GO_NO_NOT。ご家族の方・ご高齢の方・ご担当の方）
+  //   当てないのは、人・間柄・状態を指す漢語だけ（GO_NO_NOT。ご家族の方・ご高齢の方・ご担当の方）と、末尾で場所・人と分かる語（GO_NO_NOT_END）
+  //   例の作りは語の種類で分ける（#309）: 状態の語は「〜の人」（goNoState。ご不要の際 → 不要のとき）、
+  //   決まった言い換えの語はその言い換え（GO_NO_FIXED。ご存知の方 → 知っている人）、どれでもない語は「〜する」を例の一つとして出す
   //   「ご〜のところ」は、表の語だけ（ご多忙のところ は状態で、「〜する」にできない）
   // 「お〜の」の形でも、ふつうの名詞として使う語は当てない（お知らせの方法・お祝いの際）
   // 年寄り・手洗い・祭り・知り合い・釣り は、送りがなで終わっても名詞として定着した語（お年寄りの方・お手洗いの方）
@@ -457,8 +459,18 @@
     '家庭', '自宅', '実家', '住所', '来賓', '父兄', '婦人', '親類', '知人', '同僚', '病人', '令息', '先祖', '親御'];
   // 語の終わりで場所・人と分かる名詞も当てない（ご勤務先の方・ご参加者の方・ご友人宅の方・ご当家の方・ご役員の方）
   var GO_NO_NOT_END = /(?:先|者|宅|家|人|員)$/;
-  // 「する」が付かない漢語は、「〜の人」「〜のとき」にする（ご不在の際 → 不在のとき。ご病気の方 → 病気の人）
-  var GO_NO_NOSURU = ['不在', '病気', '妊娠中', '在住', '在学', '在勤', '出身', '在籍', '留守', '不明'];
+  // ただし、末尾が 宅・家 でも、先頭の字が動作（帰・在・来・入・出・退）の2字の語は、家に「帰る・いる・来る」ことで、場所ではない
+  //   ご帰宅の際・ご在宅の方・ご来宅の際 は当てる（#308）。末尾が 先・者・人・員 の同じ形（出先）は場所・人なので、今どおり当てない
+  var GO_NO_ACT_END = /^[帰在来入出退][宅家]$/;
+  // 「する」が付かない漢語（状態・様子）は、「〜の人」「〜のとき」にする（ご不在の際 → 不在のとき。ご病気の方 → 病気の人）
+  // 語を1つずつ並べるより先に、形で決める（#309）: 不・無・未・非 で始まる語（不要・無理・未定）、中 で終わる語（妊娠中）、在 で始まる語（在宅・在住）
+  // 形で決まらない状態の語だけ、下に並べる
+  var GO_NO_NOSURU = ['病気', '出身', '留守', '遠方', '入用', '多忙', '無事', '健在', '高熱', '空腹'];
+  function goNoState(stem) {
+    return /^[不無未非在]/.test(stem) || /中$/.test(stem) || GO_NO_NOSURU.indexOf(stem) >= 0;
+  }
+  // 決まった言い換えがある語（ご存知の方 → 知っている人。かな書きの ご存じ も同じ）
+  var GO_NO_FIXED = { '存知': { dict: '知っている', te: '知っていて' }, '存じ': { dict: '知っている', te: '知っていて' } };
   // 「お〜の」の形でだけ、ふつうの動詞に置き換える語（お住まいの方 → 住んでいる人。「住まう」はやさしくない）
   var NO_VERB = { '住まい': godanForms('住み') };
   // 「お〜ください」の表（ONEGAI_RENYOU）で「〜して」になる語は、「〜する」の形にする（お手続きの際 → 手続きするとき）
@@ -488,7 +500,9 @@
     if (NO_NOT.indexOf(stem) >= 0) return false;
     if (Object.prototype.hasOwnProperty.call(O_WORDS, stem)) return true;
     if (prefix === 'ご') {
-      return tail !== 'ところ' && GO_NO_NOT.indexOf(stem) < 0 && !GO_NO_NOT_END.test(stem) && /^[一-龯々]{2,}$/.test(stem);
+      if (tail === 'ところ') return false;
+      if (GO_NO_FIXED[stem]) return true;
+      return GO_NO_NOT.indexOf(stem) < 0 && (GO_NO_ACT_END.test(stem) || !GO_NO_NOT_END.test(stem)) && /^[一-龯々]{2,}$/.test(stem);
     }
     return /^[一-龯々].*[ぁ-ゖ]$/.test(stem) && !!renyouTe(stem);
   }
@@ -506,11 +520,14 @@
       var forms = amb.ambiguous.map(function (x) { return tail.form(V[x]); }).filter(Boolean);
       return '「' + word + '」は、何をするかをふつうの言葉で書く（例: ' + forms.join('・') + '）。';
     }
-    var v = NO_VERB[stem] || (m[1] === 'ご' && GO_NO_NOSURU.indexOf(stem) >= 0 && { dict: stem + 'の' }) ||
+    var v = NO_VERB[stem] || (m[1] === 'ご' && (GO_NO_FIXED[stem] || (goNoState(stem) && { dict: stem + 'の' }))) ||
       ninaruVerb(m[1], stem, true, s, m.index);
     var to = v && tail.form(v);
     if (!to || HONORIFIC_LEFT.test(to)) return '「' + m[1] + '」を取って、' + tail.say + 'の形にする。';
-    if (v.guess) return tail.say + 'の形にする（例の一つ: ' + word + ' → ' + to + '）。';
+    // 形でも表でも決まらない漢語は、「漢語＋する」を例の一つとして出す（言い切らない。#309: 状態の語だと「〜する」にならない）
+    var unsure = m[1] === 'ご' && /^[一-龯々]{2,}$/.test(stem) && !GO_NO_FIXED[stem] && !goNoState(stem) &&
+      !Object.prototype.hasOwnProperty.call(O_WORDS, stem);
+    if (v.guess || unsure) return tail.say + 'の形にする（例の一つ: ' + word + ' → ' + to + '）。';
     return tail.say + 'の形にする（例: ' + word + ' → ' + to + '）。';
   }
 
