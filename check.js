@@ -1350,29 +1350,85 @@
     if (!m) return false;
     var inner = m.slice(1).filter(function (x) { return x !== undefined; })[0].trim();
     if (isNumberNote(inner) || isReading(inner, w)) return false;
-    if (v.place) return hasPredicate(inner);
+    // place の語は、書き添えだけのかっこ（「車いす可」の「いす」を述語と読まないように）を先に見る（#316）
+    if (v.place) {
+      var kind = readPlaceParen(inner);
+      return kind === 'explain' || (kind !== 'note' && hasPredicate(inner));
+    }
     return !isPlaceName(inner);
   }
-  // 場所の種類を言う語（place）のすぐ後ろのかっこが、数・読みがなではなく、説明でもない（述語が無い）とき、
-  // その中身（「ひかり小学校」「みどりの丘」）を返す。名前として読んだことと、名前を残して説明を足す形をカードで言う（#298）
-  function placeNameIn(s, j, v, w) {
+  // 場所の種類を言う語（place）のすぐ後ろのかっこの中を読み分ける（#298 #316）。
+  // 数・読みがな・説明（述語がある）は先に分ける（hasExplain と同じ順）。残りを次の3つに分ける:
+  //   'name'    場所の名前: どの部分も施設・地形の語で終わる（「ひかり小学校」「みどりの丘」「第二中学校」）か「道の駅」を含む
+  //   'note'    状態・条件の書き添え: どの部分も名前か書き添えで、書き添えが1つ以上
+  //             （「開設中」「ペット同行可」「閉鎖」「満員」「車いす可」「女性専用」「受付終了」）
+  //   'explain' 説明と書き添え・名前を「・」などで並べたもの（「にげるところ・開設中」）。説明として黙る
+  //   'unknown' どれにも当たらない（「A」「北側」）。名前とも書き添えとも言い切らない
+  // 「述語が無ければ名前」の2つ分けでは、書き添えまで名前と読み、「避難所（にげるところ）は、開設中です。」という
+  // 意味の通らない例を出した（#316）。読み分けに使う語の並びは、ここの3つにまとめる
+  var PLACE_NAME_ENDS = PLACE_ENDS.concat(['館', '園', '校', '丘', '山', '台', '森', '神社', '寺', 'グラウンド',
+    '運動場', '団地', 'ビル', 'ドーム', 'アリーナ']);
+  // 「中」は「開設中」のようにこの語の後ろのときだけ書き添え（「第一中」「南中」は学校の略なので書き添えにしない）
+  var PLACE_NOTE_STEMS = ['開設', '閉鎖', '受付', '利用', '使用', '準備', '運営', '混雑', '休止', '停止', '中止', '工事', '点検', '避難'];
+  var PLACE_NOTE_ENDS = ['不可', '可', '済', '済み', 'あり', '有り', 'なし', '無し', 'のみ', '専用', '限定', '終了',
+    '満員', '閉鎖', '休止', '停止', '中止', '開設', '混雑'];
+  var PLACE_NOTE = new RegExp('(?:(?:' + PLACE_NOTE_STEMS.join('|') + ')中|' + PLACE_NOTE_ENDS.join('|') + ')$');
+  function isPlaceNamePart(x) {
+    if (!x) return false;
+    return /道の駅/.test(x) || PLACE_NAME_ENDS.some(function (e) { return x.slice(-e.length) === e; });
+  }
+  function isPlaceNotePart(x) { return !!x && x.length <= 12 && PLACE_NOTE.test(x); }
+  function readPlaceParen(inner) {
+    if (/[。．]/.test(inner)) return 'unknown';
+    // 「と」「や」は場所の語のすぐ後ろでだけ区切る（「中央小学校と市民会館」）
+    var parts = inner.replace(PLACE_JOIN, '$1\u0000').split(/[\u0000・、，,／/]/).map(function (x) { return x.trim(); });
+    if (parts.every(isPlaceNamePart)) return 'name';
+    var other = function (x) { return isPlaceNotePart(x) || isPlaceNamePart(x); };
+    if (parts.every(other)) return 'note';
+    // 説明と書き添え・名前を並べたもの（「にげるところ・開設中」。書き添えのカードの例の形）は説明
+    if (parts.length > 1 && parts.some(hasPredicate) &&
+        parts.every(function (x) { return other(x) || hasPredicate(x); })) return 'explain';
+    return 'unknown';
+  }
+  // place の語のすぐ後ろのかっこが、数・読みがなでも説明（述語がある）でもないとき、{ kind: 読み分け, inner: 中身 } を返す
+  function placeParenIn(s, j, v, w) {
     if (!v.place) return null;
     var m = EXPLAIN_PAREN.exec(s.slice(j));
     if (!m) return null;
     var inner = m.slice(1).filter(function (x) { return x !== undefined; })[0].trim();
-    if (isNumberNote(inner) || isReading(inner, w) || hasPredicate(inner)) return null;
-    return inner;
+    if (isNumberNote(inner) || isReading(inner, w)) return null;
+    var kind = readPlaceParen(inner);
+    if (kind === 'explain' || (kind !== 'note' && hasPredicate(inner))) return null;
+    return { kind: kind, inner: inner };
   }
-  var PLACE_NAME_NOTE = '説明の言葉は例です。かっこの中の名前（行き先）は消さずに残してください。';
-  // 名前のかっこが付いた place の語のカードの文（#298）
+  var PLACE_EXPLAIN_WHEN = '説明と読むのは、かっこの中に「にげるところ」「安全な建物」のように、何をする所か・どんな所かを言う言葉があるときです。';
+  // place の語のかっこのカードの文（#298 #316）。reason は「「避難所」」のすぐ後ろに続ける
   // whole: 前後の漢字まで伸ばした語（「指定避難所」）。例ではこれを使い、語を削らない
-  function placeNameCard(w, v, inner, whole) {
+  function placeParenCard(w, v, pp, whole) {
     var explain = v.example.split(/[（(]/)[0];
+    var inner = pp.inner;
+    if (pp.kind === 'name') {
+      return {
+        reason: 'のあとのかっこの中（' + inner + '）は、場所の名前として読みました。名前は消さずに残し、「' + w +
+          '」がどんな所かの説明を足してください。' + PLACE_EXPLAIN_WHEN,
+        example: '書き方の例: ' + whole + '（' + explain + '）は、' + inner + 'です。',
+        note: '説明の言葉は例です。かっこの中の名前（行き先）は消さずに残してください。'
+      };
+    }
+    if (pp.kind === 'note') {
+      return {
+        reason: 'のあとのかっこの中（' + inner + '）は、「' + w + '」の状態・条件の書き添えとして読みました。書き添えは残し、「' + w +
+          '」がどんな所かの説明を足してください。' + PLACE_EXPLAIN_WHEN,
+        example: '書き方の例: ' + whole + '（' + explain + '・' + inner + '）。',
+        note: '説明の言葉は例です。かっこの中の書き添え（' + inner + '）は消さずに残してください。'
+      };
+    }
+    // 分からない形: 名前とも書き添えとも言い切らない。かっこの無いときのカードに、説明と読む形を添える
     return {
-      reason: 'のあとのかっこの中（' + inner + '）は、場所の名前として読みました。名前は消さずに残し、「' + w +
-        '」がどんな所かの説明を足してください。説明と読むのは、かっこの中に「にげるところ」「安全な建物」のように、' +
-        '何をする所か・どんな所かを言う言葉があるときです。',
-      example: '書き方の例: ' + whole + '（' + explain + '）は、' + inner + 'です。'
+      reason: vocabReason(v) + 'かっこの中（' + inner + '）が説明なら、何をする所か・どんな所かを言う形（「' + explain +
+        '」など）にすると、この注意は出ません。',
+      example: '言い換えの例: ' + v.example + '。',
+      note: '言い換えは例です。かっこの中（' + inner + '）は消さずに残してください。'
     };
   }
   // 語の前に「〇〇の」がある（「卵のアレルギー」）。「そのアレルギー」などの指す語は除く
@@ -1449,15 +1505,15 @@
           while (b < s.length && charKind(s.charAt(b)) === 'k') b++;
         }
         var head = (a < i || b > j) ? '「' + s.slice(a, b) + '」の中の' : '';
-        var pn = unsure ? null : placeNameIn(s, j, f.v, f.w);
-        var pc = pn && placeNameCard(f.w, f.v, pn, s.slice(a, b));
+        var pp = unsure ? null : placeParenIn(s, j, f.v, f.w);
+        var pc = pp && placeParenCard(f.w, f.v, pp, s.slice(a, b));
         out.push({
           category: 'vocab', rule: 'vocab-' + f.v.kind, item: kind.item + '（' + f.w + '）',
           match: f.w, index: i, length: f.w.length,
           reason: head + '「' + f.w + '」' + (unsure ? unsure.reason : pc ? pc.reason : vocabReason(f.v)),
           example: unsure ? '書き方の例: ' + unsure.example + '。' : pc ? pc.example :
             (f.v.keep ? '書き方の例: ' : '言い換えの例: ') + (f.v.named && hasNamed(s, i) ? f.v.named : f.v.example) + '。',
-          note: pc ? PLACE_NAME_NOTE : f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
+          note: pc ? pc.note : f.v.keep ? KEEP_NOTE : NOTE, source: f.v.source
         });
       }
     });
